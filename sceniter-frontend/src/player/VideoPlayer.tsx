@@ -1,5 +1,21 @@
 import { useQueryClient } from '@tanstack/react-query'
-import { ArrowLeftIcon, AudioLinesIcon, CaptionsIcon, InfoIcon, LoaderIcon, RatioIcon, SkipForwardIcon } from 'lucide-react'
+import {
+  ArrowLeftIcon,
+  AudioLinesIcon,
+  CaptionsIcon,
+  InfoIcon,
+  LoaderIcon,
+  MaximizeIcon,
+  MinimizeIcon,
+  PauseIcon,
+  PlayIcon,
+  RatioIcon,
+  RotateCcwIcon,
+  RotateCwIcon,
+  SkipForwardIcon,
+  Volume2Icon,
+  VolumeXIcon,
+} from 'lucide-react'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
@@ -30,6 +46,7 @@ import {
 } from 'core-web/src/components/ui/dropdown-menu'
 import { cn } from 'core-web/src/lib/utils'
 import { saveProgress, usePlayback } from '@/api/hooks'
+import { PlayerSeekBar, PlayerVolume } from './PlayerSeekBar'
 import { detectProfile, deviceId, hasNativeHls } from './profile'
 
 type HlsInstance = import('hls.js').default
@@ -88,7 +105,7 @@ export function VideoPlayer({
   const [subtitleKey, setSubtitleKey] = useState('')
   const [failure, setFailure] = useState<string | null>(null)
   // Čeká se, až bude místo, odkud se pokračuje, k dispozici (rostoucí
-  // playlist přebalení). Nativní ovládání v tu chvíli točítko neukazuje.
+  // playlist přebalení).
   const [resuming, setResuming] = useState(false)
   const [chrome, setChrome] = useState(true)
   const [countdown, setCountdown] = useState<number | null>(null)
@@ -328,13 +345,39 @@ export function VideoPlayer({
 
   // ---- ovládání a stav ----
 
+  const [paused, setPaused] = useState(true)
+  const [currentTime, setCurrentTime] = useState(0)
+  const [videoDuration, setVideoDuration] = useState(0)
+  const [available, setAvailable] = useState(0)
+  const [buffering, setBuffering] = useState(false)
+  const [volume, setVolume] = useState(1)
+  const [muted, setMuted] = useState(false)
+  const [fullscreen, setFullscreen] = useState(false)
+  const [scrubbing, setScrubbing] = useState(false)
+  const [openMenu, setOpenMenu] = useState<string | null>(null)
+  // Každá aktivita (pohyb myši, klepnutí na tlačítko) odkládá schování lišt.
+  const [activity, setActivity] = useState(0)
+  const lastActivity = useRef(0)
+  const [skipBadge, setSkipBadge] = useState<{ side: 'left' | 'right'; seconds: number; id: number } | null>(null)
+
+  const duration = pb?.duration_sec || videoDuration
+
+  const bump = useCallback(() => {
+    const now = Date.now()
+    if (now - lastActivity.current < 500) return
+    lastActivity.current = now
+    setActivity((n) => n + 1)
+  }, [])
+  const showChrome = useCallback(() => {
+    setChrome(true)
+    bump()
+  }, [bump])
+
   useEffect(() => {
-    if (!chrome) return
-    const timer = window.setTimeout(() => {
-      if (videoRef.current && !videoRef.current.paused) setChrome(false)
-    }, 3000)
+    if (!chrome || paused || scrubbing || openMenu) return
+    const timer = window.setTimeout(() => setChrome(false), 3000)
     return () => window.clearTimeout(timer)
-  }, [chrome])
+  }, [chrome, paused, scrubbing, openMenu, activity])
 
   useEffect(() => {
     if (countdown === null) return
@@ -349,51 +392,207 @@ export function VideoPlayer({
     return () => window.clearTimeout(timer)
   }, [countdown, next])
 
+  useEffect(() => {
+    if (!skipBadge) return
+    const timer = window.setTimeout(() => setSkipBadge(null), 700)
+    return () => window.clearTimeout(timer)
+  }, [skipBadge])
+
+  useEffect(() => {
+    const onChange = () => {
+      const active = Boolean(document.fullscreenElement ?? (document as WebkitDocument).webkitFullscreenElement)
+      setFullscreen(active)
+      if (!active) (screen.orientation as ScreenOrientation & { unlock?: () => void } | undefined)?.unlock?.()
+    }
+    document.addEventListener('fullscreenchange', onChange)
+    document.addEventListener('webkitfullscreenchange', onChange)
+    return () => {
+      document.removeEventListener('fullscreenchange', onChange)
+      document.removeEventListener('webkitfullscreenchange', onChange)
+    }
+  }, [])
+
+  function syncTimes() {
+    const video = videoRef.current
+    if (!video) return
+    setCurrentTime(video.currentTime)
+    setVideoDuration(Number.isFinite(video.duration) ? video.duration : 0)
+    setAvailable(seekableEnd(video))
+  }
+
   function onTimeUpdate() {
     const video = videoRef.current
     if (!video) return
+    syncTimes()
     meter.current.tick(video.currentTime, !video.paused)
     if (Date.now() - lastSave.current > SAVE_INTERVAL_MS) void save()
   }
 
+  const togglePlay = useCallback(() => {
+    const video = videoRef.current
+    if (!video || !pbRef.current) return
+    if (video.paused) {
+      void video.play().catch(() => undefined)
+    } else {
+      video.pause()
+    }
+  }, [])
+
+  const seek = useCallback((sec: number) => {
+    const video = videoRef.current
+    if (!video) return
+    const end = seekableEnd(video)
+    const total = pbRef.current?.duration_sec || (Number.isFinite(video.duration) ? video.duration : end)
+    // U rostoucího playlistu jen do už hotové části (o kus dřív, ať se nezasekne).
+    const max = end < total - 2 ? Math.max(0, end - 1) : end
+    const target = Math.min(Math.max(0, sec), max)
+    video.currentTime = target
+    setCurrentTime(target)
+  }, [])
+
+  const skip = useCallback(
+    (delta: number) => {
+      const video = videoRef.current
+      if (video) seek(video.currentTime + delta)
+    },
+    [seek],
+  )
+
+  const toggleFullscreen = useCallback(() => {
+    const doc = document as WebkitDocument
+    if (doc.fullscreenElement || doc.webkitFullscreenElement) {
+      if (doc.exitFullscreen) void doc.exitFullscreen().catch(() => undefined)
+      else doc.webkitExitFullscreen?.()
+      return
+    }
+    // Celý dokument, ne jen přehrávač: nabídky se vykreslují do body a jinak
+    // by v celé obrazovce nebyly vidět. Přehrávač stejně zabírá celé okno.
+    const root = document.documentElement as WebkitElement
+    const video = videoRef.current as WebkitVideo | null
+    if (root.requestFullscreen) {
+      void root
+        .requestFullscreen()
+        .then(() => {
+          if (video && video.videoWidth >= video.videoHeight) {
+            const orientation = screen.orientation as ScreenOrientation & { lock?: (o: string) => Promise<void> }
+            void orientation.lock?.('landscape').catch(() => undefined)
+          }
+        })
+        .catch(() => undefined)
+    } else if (root.webkitRequestFullscreen) {
+      root.webkitRequestFullscreen()
+    } else {
+      // iPhone: celou obrazovku umí jen systémový přehrávač.
+      video?.webkitEnterFullscreen?.()
+    }
+  }, [])
+
+  const toggleMute = useCallback(() => {
+    const video = videoRef.current
+    if (!video) return
+    video.muted = !video.muted
+    if (!video.muted && video.volume === 0) video.volume = 1
+  }, [])
+
+  // ---- gesta na ploše videa ----
+  // Dotyk: klepnutí ukáže/schová lišty, dvojí klepnutí vlevo/vpravo skočí
+  // o 10 s (další rychlá klepnutí přidávají). Myš: klik pauza, dvojklik celá obrazovka.
+
+  const lastTap = useRef<{ time: number; side: 'left' | 'right'; chained: boolean } | null>(null)
+  const singleTapTimer = useRef<number | undefined>(undefined)
+  const lastPointer = useRef<string>('mouse')
+  useEffect(() => () => window.clearTimeout(singleTapTimer.current), [])
+
+  function onSurfacePointerUp(e: React.PointerEvent<HTMLDivElement>) {
+    lastPointer.current = e.pointerType
+    if (e.pointerType !== 'touch') {
+      if (e.button === 0) {
+        togglePlay()
+        showChrome()
+      }
+      return
+    }
+    const rect = e.currentTarget.getBoundingClientRect()
+    const side = e.clientX - rect.left < rect.width / 2 ? 'left' : 'right'
+    const now = Date.now()
+    const prev = lastTap.current
+    if (prev && now - prev.time < 300 && prev.side === side && pbRef.current) {
+      window.clearTimeout(singleTapTimer.current)
+      skip(side === 'left' ? -10 : 10)
+      setSkipBadge((b) => ({
+        side,
+        seconds: b && b.side === side && prev.chained ? b.seconds + 10 : 10,
+        id: now,
+      }))
+      lastTap.current = { time: now, side, chained: true }
+      return
+    }
+    lastTap.current = { time: now, side, chained: false }
+    window.clearTimeout(singleTapTimer.current)
+    singleTapTimer.current = window.setTimeout(() => {
+      setChrome((c) => !c)
+      bump()
+    }, 250)
+  }
+
   function onKeyDown(e: React.KeyboardEvent) {
     const video = videoRef.current
-    if (!video || e.target instanceof HTMLInputElement) return
+    const target = e.target as HTMLElement
+    // Klávesy z nabídek (portál) a posuvníku si obslouží samy.
+    if (!video || target instanceof HTMLInputElement || !containerRef.current?.contains(target)) return
+    if (target.getAttribute('role') === 'slider' && e.key.startsWith('Arrow')) return
     switch (e.key) {
       case ' ':
-      case 'k':
+        if (target instanceof HTMLButtonElement) break
         e.preventDefault()
-        if (video.paused) void video.play()
-        else video.pause()
+        togglePlay()
+        break
+      case 'k':
+        togglePlay()
         break
       case 'ArrowLeft':
-        video.currentTime = Math.max(0, video.currentTime - 10)
+        skip(-10)
         break
       case 'ArrowRight':
-        video.currentTime = video.currentTime + 10
+        skip(10)
         break
       case 'f':
-        if (document.fullscreenElement) void document.exitFullscreen()
-        else void containerRef.current?.requestFullscreen()
+        toggleFullscreen()
+        break
+      case 'm':
+        toggleMute()
         break
       case 'Escape':
         if (!document.fullscreenElement) onBack()
         break
     }
-    setChrome(true)
+    showChrome()
   }
 
   const audioTracks = pb?.audio ?? []
   const error = failure ?? (playback.isError ? playback.error.message : null)
+  const loading = (!pb || resuming || buffering) && !error
+  // Skryté lišty nesmí chytat dotyky – první klepnutí je jen ukáže.
+  const live = chrome ? 'pointer-events-auto' : 'pointer-events-none'
+  const menu = (name: string) => ({
+    onOpenChange: (open: boolean) => setOpenMenu((cur) => (open ? name : cur === name ? null : cur)),
+  })
+  const iconButton = 'size-11 text-white hover:bg-white/15 hover:text-white'
+  const roundButton =
+    'flex items-center justify-center rounded-full text-white transition hover:bg-white/15 focus-visible:ring-4 focus-visible:ring-white/40 focus-visible:outline-hidden active:scale-95 disabled:opacity-40'
 
   return (
     <div
       ref={containerRef}
       tabIndex={-1}
       onKeyDown={onKeyDown}
-      onMouseMove={() => setChrome(true)}
-      onTouchStart={() => setChrome(true)}
-      className={cn('fixed inset-0 z-50 bg-black text-white outline-none', aspect && 'flex items-center justify-center')}
+      onPointerMove={(e) => {
+        if (e.pointerType === 'mouse') showChrome()
+      }}
+      onPointerDownCapture={() => {
+        if (chrome) bump()
+      }}
+      className={cn('fixed inset-0 z-50 overflow-hidden bg-black text-white outline-none select-none', aspect && 'flex items-center justify-center', !chrome && 'cursor-none')}
       // Fokus hned po otevření, ať fungují klávesové zkratky.
       autoFocus
     >
@@ -401,16 +600,30 @@ export function VideoPlayer({
         ref={videoRef}
         className={cn('sceniter-video', !aspect && 'size-full')}
         style={aspect ? aspectStyle(aspect) : undefined}
-        controls
         playsInline
         crossOrigin="anonymous"
         onTimeUpdate={onTimeUpdate}
+        onLoadStart={() => setBuffering(true)}
+        onDurationChange={syncTimes}
+        onProgress={syncTimes}
+        onLoadedMetadata={syncTimes}
         onSeeking={() => meter.current.reset()}
+        onWaiting={() => setBuffering(true)}
+        onPlaying={() => setBuffering(false)}
+        onCanPlay={() => setBuffering(false)}
+        onSeeked={() => setBuffering(false)}
+        onPlay={() => setPaused(false)}
+        onVolumeChange={(e) => {
+          setVolume(e.currentTarget.volume)
+          setMuted(e.currentTarget.muted)
+        }}
         onPause={() => {
+          setPaused(true)
           void save()
           setChrome(true)
         }}
         onEnded={() => {
+          setPaused(true)
           void save({ completed: true })
           if (next) setCountdown(NEXT_COUNTDOWN)
         }}
@@ -427,27 +640,67 @@ export function VideoPlayer({
         ))}
       </video>
 
-      {/* Horní lišta: zpět, název, stopy. Schová se během přehrávání. */}
+      {/* Plocha pro gesta – pod lištami, nad videem. */}
+      <div
+        className="absolute inset-0 touch-manipulation"
+        onPointerUp={onSurfacePointerUp}
+        onDoubleClick={() => {
+          if (lastPointer.current !== 'touch') toggleFullscreen()
+        }}
+      />
+
+      {skipBadge ? (
+        <div
+          key={skipBadge.id}
+          className={cn(
+            'pointer-events-none absolute top-1/2 flex -translate-y-1/2 items-center gap-1.5 rounded-full bg-black/50 px-4 py-2 text-sm font-semibold backdrop-blur-sm',
+            skipBadge.side === 'left' ? 'left-[12%]' : 'right-[12%]',
+          )}
+        >
+          {skipBadge.side === 'left' ? <RotateCcwIcon className="size-4" /> : null}
+          {skipBadge.side === 'left' ? '−' : '+'}
+          {skipBadge.seconds} s
+          {skipBadge.side === 'right' ? <RotateCwIcon className="size-4" /> : null}
+        </div>
+      ) : null}
+
+      {/* Horní lišta: zpět, název, stopy, hlasitost, celá obrazovka. */}
       <div
         className={cn(
-          'pointer-events-none absolute inset-x-0 top-0 flex items-start gap-3 bg-gradient-to-b from-black/80 to-transparent p-4 pb-16 transition-opacity duration-300',
+          'pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start gap-x-3 gap-y-1 bg-gradient-to-b from-black/80 to-transparent px-3 pt-[max(0.75rem,env(safe-area-inset-top))] pb-16 transition-opacity duration-300 sm:flex-nowrap sm:px-4',
           chrome ? 'opacity-100' : 'opacity-0',
         )}
       >
-        <Button variant="ghost" size="icon-lg" onClick={onBack} className="pointer-events-auto text-white hover:bg-white/15 hover:text-white" aria-label={t('video.player.back')}>
-          <ArrowLeftIcon className="size-5" />
+        <Button variant="ghost" size="icon-lg" onClick={onBack} className={cn(iconButton, live)} aria-label={t('video.player.back')}>
+          <ArrowLeftIcon className="size-6" />
         </Button>
-        <div className="min-w-0 flex-1 pt-1">
+        <div className="order-last min-w-0 basis-full px-1 sm:order-none sm:basis-auto sm:flex-1 sm:px-0 sm:pt-1.5">
           <p className="font-heading truncate text-lg font-semibold">{title}</p>
           {subtitle ? <p className="truncate text-sm text-white/70">{subtitle}</p> : null}
         </div>
 
-        <div className="pointer-events-auto flex gap-1">
+        <div className={cn('ml-auto flex items-center gap-1 sm:ml-0 sm:gap-2', live)}>
+          {/* Hlasitost jen u myši – telefony mají tlačítka, iOS ji stejně ignoruje. */}
+          <div className="hidden items-center gap-1 [@media(hover:hover)_and_(pointer:fine)]:flex">
+            <Button variant="ghost" size="icon-lg" onClick={toggleMute} className={iconButton} aria-label={t(muted || volume === 0 ? 'video.player.unmute' : 'video.player.mute')} title={t(muted || volume === 0 ? 'video.player.unmute' : 'video.player.mute')}>
+              {muted || volume === 0 ? <VolumeXIcon className="size-6" /> : <Volume2Icon className="size-6" />}
+            </Button>
+            <PlayerVolume
+              value={muted ? 0 : volume}
+              onChange={(v) => {
+                const video = videoRef.current
+                if (!video) return
+                video.volume = v
+                video.muted = v === 0
+              }}
+            />
+          </div>
+
           {audioTracks.length > 1 ? (
-            <DropdownMenu>
+            <DropdownMenu {...menu('audio')}>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon-lg" className="text-white hover:bg-white/15 hover:text-white" aria-label={t('video.player.audio')} title={t('video.player.audio')}>
-                  <AudioLinesIcon className="size-5" />
+                <Button variant="ghost" size="icon-lg" className={iconButton} aria-label={t('video.player.audio')} title={t('video.player.audio')}>
+                  <AudioLinesIcon className="size-6" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
@@ -470,10 +723,10 @@ export function VideoPlayer({
           ) : null}
 
           {(pb?.subtitles ?? []).length > 0 ? (
-            <DropdownMenu>
+            <DropdownMenu {...menu('subtitles')}>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon-lg" className={cn('text-white hover:bg-white/15 hover:text-white', subtitleKey && 'bg-white/15')} aria-label={t('video.player.subtitles')} title={t('video.player.subtitles')}>
-                  <CaptionsIcon className="size-5" />
+                <Button variant="ghost" size="icon-lg" className={cn(iconButton, subtitleKey && 'bg-white/15')} aria-label={t('video.player.subtitles')} title={t('video.player.subtitles')}>
+                  <CaptionsIcon className="size-6" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
@@ -496,10 +749,10 @@ export function VideoPlayer({
           ) : null}
 
           {pb ? (
-            <DropdownMenu>
+            <DropdownMenu {...menu('aspect')}>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon-lg" className={cn('text-white hover:bg-white/15 hover:text-white', aspect && 'bg-white/15')} aria-label={t('video.player.aspect')} title={t('video.player.aspect')}>
-                  <RatioIcon className="size-5" />
+                <Button variant="ghost" size="icon-lg" className={cn(iconButton, aspect && 'bg-white/15')} aria-label={t('video.player.aspect')} title={t('video.player.aspect')}>
+                  <RatioIcon className="size-6" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end">
@@ -518,10 +771,10 @@ export function VideoPlayer({
           ) : null}
 
           {pb ? (
-            <DropdownMenu>
+            <DropdownMenu {...menu('info')}>
               <DropdownMenuTrigger asChild>
-                <Button variant="ghost" size="icon-lg" className="text-white hover:bg-white/15 hover:text-white" aria-label={t('video.player.info')} title={t('video.player.info')}>
-                  <InfoIcon className="size-5" />
+                <Button variant="ghost" size="icon-lg" className={iconButton} aria-label={t('video.player.info')} title={t('video.player.info')}>
+                  <InfoIcon className="size-6" />
                 </Button>
               </DropdownMenuTrigger>
               <DropdownMenuContent align="end" className="max-w-72">
@@ -534,17 +787,79 @@ export function VideoPlayer({
               </DropdownMenuContent>
             </DropdownMenu>
           ) : null}
+
+          <Button
+            variant="ghost"
+            size="icon-lg"
+            onClick={toggleFullscreen}
+            className={iconButton}
+            aria-label={t(fullscreen ? 'video.player.exitFullscreen' : 'video.player.fullscreen')}
+            title={t(fullscreen ? 'video.player.exitFullscreen' : 'video.player.fullscreen')}
+          >
+            {fullscreen ? <MinimizeIcon className="size-6" /> : <MaximizeIcon className="size-6" />}
+          </Button>
         </div>
       </div>
 
-      {/* Při načítání videa ukazuje točítko nativní ovládání; vlastní jen
-          dokud video nemá zdroj nebo se čeká na místo pokračování. */}
-      {(!pb || resuming) && !error ? (
-        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-3">
-          <LoaderIcon className="size-10 animate-spin opacity-80" />
-          <p className="text-sm text-white/70">{t(resuming ? 'video.player.resuming' : 'video.player.loading')}</p>
+      {/* Střed: zpět 10 s, přehrát/pauza (nebo točítko), vpřed 10 s. */}
+      {!error ? (
+        <div className="pointer-events-none absolute inset-0 flex items-center justify-center gap-8 sm:gap-14">
+          <button
+            type="button"
+            onClick={() => skip(-10)}
+            disabled={!pb}
+            className={cn(roundButton, 'size-14 transition-opacity duration-300', chrome ? 'opacity-100' : 'opacity-0', live)}
+            aria-label={t('video.player.skipBack')}
+            title={t('video.player.skipBack')}
+          >
+            <RotateCcwIcon className="size-8" />
+          </button>
+
+          <div className="relative flex size-18 items-center justify-center">
+            {loading ? (
+              <>
+                <LoaderIcon className="size-12 animate-spin opacity-90" />
+                {!pb || resuming ? (
+                  <p className="absolute top-full mt-3 w-64 text-center text-sm text-white/70">{t(resuming ? 'video.player.resuming' : 'video.player.loading')}</p>
+                ) : null}
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={togglePlay}
+                className={cn(roundButton, 'size-18 bg-white/15 backdrop-blur-sm transition-opacity duration-300 hover:bg-white/25', chrome ? 'opacity-100' : 'opacity-0', live)}
+                aria-label={t(paused ? 'video.player.play' : 'video.player.pause')}
+                title={t(paused ? 'video.player.play' : 'video.player.pause')}
+              >
+                {paused ? <PlayIcon className="ml-1 size-9 fill-current" /> : <PauseIcon className="size-9 fill-current" />}
+              </button>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => skip(10)}
+            disabled={!pb}
+            className={cn(roundButton, 'size-14 transition-opacity duration-300', chrome ? 'opacity-100' : 'opacity-0', live)}
+            aria-label={t('video.player.skipForward')}
+            title={t('video.player.skipForward')}
+          >
+            <RotateCwIcon className="size-8" />
+          </button>
         </div>
       ) : null}
+
+      {/* Spodní lišta: jen časy a posuvník, žádná tlačítka, která by šla trefit omylem. */}
+      <div
+        className={cn(
+          'pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-4 pt-16 pb-[max(0.75rem,env(safe-area-inset-bottom))] transition-opacity duration-300 sm:px-6',
+          chrome ? 'opacity-100' : 'opacity-0',
+        )}
+      >
+        <div className={live}>
+          <PlayerSeekBar position={currentTime} duration={duration} available={available} onSeek={seek} onScrubChange={setScrubbing} />
+        </div>
+      </div>
 
       {error ? (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-4 bg-black/70 p-6 text-center">
@@ -567,8 +882,8 @@ export function VideoPlayer({
       ) : null}
 
       {countdown !== null && next ? (
-        <div className="glass-strong absolute right-6 bottom-24 flex items-center gap-3 rounded-2xl p-3 text-foreground shadow-glass-lg ring-1 ring-glass-edge">
-          <div>
+        <div className="glass-strong absolute inset-x-4 bottom-32 flex flex-wrap items-center gap-3 rounded-2xl p-3 text-foreground shadow-glass-lg ring-1 ring-glass-edge sm:inset-x-auto sm:right-6">
+          <div className="min-w-0 flex-1">
             <p className="text-xs text-muted-foreground">{t('video.player.nextIn', { seconds: countdown })}</p>
             <p className="max-w-64 truncate font-medium">{next.label}</p>
           </div>
@@ -584,3 +899,7 @@ export function VideoPlayer({
     </div>
   )
 }
+
+type WebkitDocument = Document & { webkitFullscreenElement?: Element | null; webkitExitFullscreen?: () => void }
+type WebkitElement = HTMLElement & { webkitRequestFullscreen?: () => void }
+type WebkitVideo = HTMLVideoElement & { webkitEnterFullscreen?: () => void }
