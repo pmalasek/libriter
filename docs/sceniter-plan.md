@@ -309,7 +309,7 @@ sudo nginx -t && curl -sI https://video.helpdesk24.works/health
   `mobile`. Kódy v tabulce `device_codes` (migrace jádra 018, `core/service/device.go`). `aud` claim a
   `users.tokens_revoked_before` zatím ne.
 - Klient `sceniter-tv` (Expo + react-native-tvos + expo-video) **není npm workspace**: peer
-  závislosti RN knihoven neberou prerelease verzi `0.86.3-0` a dvě RN v jednom stromu by se
+  závislosti RN knihoven neberou prerelease verzi (např. `0.88.1-0`) a dvě RN v jednom stromu by se
   pobily. Má vlastní lockfile (`.npmrc legacy-peer-deps`) a sdílené balíčky řeší Metro.
 - Volání API a pravidla přehrávání jsou ve `sceniter-shared` (`api.ts`, `playback.ts`, `vtt.ts`)
   a používá je i web.

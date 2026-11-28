@@ -70,7 +70,9 @@
           "backgroundColor": "#0B1020"
         }
       ],
-      "../libriter-mobile/plugins/withAndroidReleaseSigning"
+      "../libriter-mobile/plugins/withAndroidReleaseSigning",
+      "expo-font",
+      "expo-status-bar"
     ],
     "experiments": {
       "typedRoutes": false

@@ -2,6 +2,7 @@ import { forwardRef, useCallback, useImperativeHandle, useRef, useState, type Re
 import { Animated, ScrollView, StyleSheet, TVFocusGuideView, View } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
 import { useNavItems, type NavKey } from '@/lib/navItems'
+import type { TVView } from '@/lib/tv'
 import { bgAlpha, colors, fonts, px, radius } from '@/theme'
 import { Focusable } from './Focusable'
 import { LogoMark } from './LogoMark'
@@ -39,7 +40,7 @@ export const SideNav = forwardRef<SideNavHandle, SideNavProps>(
     const [open, setOpen] = useState(false)
     const width = useRef(new Animated.Value(NAV_COLLAPSED)).current
     const labels = useRef(new Animated.Value(0)).current
-    const refs = useRef(new Map<NavKey, View>())
+    const refs = useRef(new Map<NavKey, TVView>())
 
     useImperativeHandle(ref, () => ({ focus: () => refs.current.get(current)?.requestTVFocus() }), [current])
 

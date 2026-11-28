@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Pressable, View, type NativeSyntheticEvent, type TextLayoutEventData } from 'react-native'
+import { Pressable, View, type TextLayoutEvent } from 'react-native'
 import { useTranslation } from 'react-i18next'
 
 import { fonts, spacing, useTheme } from '@/theme'
@@ -16,7 +16,7 @@ export function ExpandableText({ text, lines = 4 }: { text: string; lines?: numb
   const [open, setOpen] = useState(false)
   const [overflows, setOverflows] = useState(false)
 
-  const onLayout = (event: NativeSyntheticEvent<TextLayoutEventData>) => {
+  const onLayout = (event: TextLayoutEvent) => {
     if (!open && event.nativeEvent.lines.length > lines) setOverflows(true)
   }
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, AppState, BackHandler, Platform, StyleSheet, View, useTVEventHandler, useWindowDimensions, type HWEvent, type ViewStyle } from 'react-native'
+import { ActivityIndicator, AppState, BackHandler, Platform, StyleSheet, View, useWindowDimensions, type ViewStyle } from 'react-native'
 import { router, useLocalSearchParams, useNavigation } from 'expo-router'
 import { useEventListener } from 'expo'
 import { VideoView, useVideoPlayer } from 'expo-video'
@@ -25,6 +25,7 @@ import { Button } from '@/components/Button'
 import { T } from '@/components/T'
 import { goToShowEpisode } from '@/lib/nav'
 import { usePrefs } from '@/lib/prefs'
+import { useTVEvents, type TVEvent, type TVView } from '@/lib/tv'
 import { deviceId } from '@/lib/storage'
 import { episodeShort } from '@/lib/titles'
 import { Chrome, NextUp, TracksPanel, UpNextPill } from '@/player/Overlay'
@@ -490,7 +491,7 @@ export default function PlayerScreen() {
   // Kde je fokus: posuvník, tlačítka lišty, nebo nabídka dalšího dílu.
   // Bez zaměřeného prvku by Android šipky do aplikace vůbec nedoručil.
   const zone = useRef<'seek' | 'buttons' | 'upnext' | null>(null)
-  const seekRef = useRef<View>(null)
+  const seekRef = useRef<TVView>(null)
   const focusSeek = useCallback(() => seekRef.current?.requestTVFocus(), [])
 
   const chromeVisible = (chromeAt > 0 || paused || scrubTo !== undefined) && phase === 'playing' && !panel && countdown === null
@@ -582,8 +583,8 @@ export default function PlayerScreen() {
   }
   useEffect(() => () => clearInterval(hold.current), [])
 
-  const handler = useRef<(e: HWEvent) => void>(() => undefined)
-  handler.current = (e: HWEvent) => {
+  const handler = useRef<(e: TVEvent) => void>(() => undefined)
+  handler.current = (e: TVEvent) => {
     // Jakákoli jiná klávesa (nebo puštění) držení ukončí.
     if (hold.current && !e.eventType.startsWith('long')) stopHold()
     const type = e.eventType
@@ -656,7 +657,7 @@ export default function PlayerScreen() {
         return poke()
     }
   }
-  useTVEventHandler((e) => handler.current(e))
+  useTVEvents((e) => handler.current(e))
 
   // Nabídka dalšího dílu v poslední minutě (když lišta nepřekáží).
   const showUpNext =

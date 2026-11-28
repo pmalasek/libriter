@@ -19,7 +19,7 @@ export function writeHomeCache(home: Home): void {
   try {
     const f = file()
     if (!f.exists) f.create()
-    f.write(JSON.stringify(home))
+    f.writeSync(JSON.stringify(home))
   } catch {
     // Cache je jen zrychlení.
   }
