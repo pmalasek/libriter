@@ -1,5 +1,5 @@
 import { useRef } from 'react'
-import { useTVEventHandler, type View } from 'react-native'
+import { useTVEvents, type TVView } from './tv'
 
 /**
  * Šipka dolů z textového pole. Android TV `EditText` šipku pohltí a fokus
@@ -8,11 +8,11 @@ import { useTVEventHandler, type View } from 'react-native'
  *
  * Vrací handlery onFocus/onBlur pro TextInput.
  */
-export function useDownFromInput(target: () => View | null | undefined) {
+export function useDownFromInput(target: () => TVView | null | undefined) {
   const focused = useRef(false)
   const targetRef = useRef(target)
   targetRef.current = target
-  useTVEventHandler((e) => {
+  useTVEvents((e) => {
     if (e.eventType !== 'down' || e.eventKeyAction === 0 || !focused.current) return
     targetRef.current()?.requestTVFocus()
   })

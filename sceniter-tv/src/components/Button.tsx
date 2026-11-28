@@ -1,7 +1,8 @@
 import { forwardRef } from 'react'
-import { StyleSheet, View, type View as ViewType } from 'react-native'
+import { StyleSheet, View } from 'react-native'
 import type { LucideIcon } from 'lucide-react-native'
 import { colors, px, radius } from '@/theme'
+import type { TVView } from '@/lib/tv'
 import { Focusable, type FocusableProps } from './Focusable'
 import { T } from './T'
 
@@ -15,7 +16,7 @@ interface Props extends Omit<FocusableProps, 'children'> {
 }
 
 /** Tlačítko ve stylu Apple TV: v klidu poloprůhledné, zaměřené bílé. */
-export const Button = forwardRef<ViewType, Props>(function Button({ label, icon: Icon, primary, selected, style, ...rest }, ref) {
+export const Button = forwardRef<TVView, Props>(function Button({ label, icon: Icon, primary, selected, style, ...rest }, ref) {
   return (
     <Focusable ref={ref} scale={1.06} {...rest}>
       {(focused) => {

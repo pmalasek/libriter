@@ -360,23 +360,19 @@ Tohle ještě čeká:
 
 - **Scénový životní cyklus UIKit (UIScene).** Nejnovější iOS SDK bez něj
   aplikaci při startu vůbec nepustí („UIScene life cycle is required for apps
-  built with this SDK“). Expo SDK 58 tak projekt generuje rovnou, SDK 57 ještě
-  ne – třídu `ExpoAppSceneDelegate` už ale v balíčku `expo` má. Doplňuje to
-  vlastní config plugin `libriter-mobile/plugins/withIosSceneLifecycle.js`
-  (scene manifest v Info.plist, `SceneDelegate.swift`, úprava `AppDelegate`).
-  **Po přechodu na SDK 58 se plugin i zápis v `app.json` můžou smazat.**
+  built with this SDK“). Od Expo SDK 58 ho `expo prebuild` generuje sám
+  (`SceneDelegate.swift`, scene manifest v Info.plist); vlastní config plugin
+  z dob SDK 57 byl při přechodu na SDK 58 smazán.
 - **react-native-track-player na nové architektuře.** Knihovna nemá
   `codegenConfig` a v katalogu React Native je vedená jako nepodporovaná na
-  nové architektuře, na které Expo SDK 57 stojí; jede přes vrstvu zpětné
+  nové architektuře, na které Expo SDK stojí; jede přes vrstvu zpětné
   kompatibility. Na iOS se přeloží a slinkuje bez chyby. Při startu hlásí čtyři
   varování o metodách časovače spánku, které v nativním modulu nejsou – ty
   aplikace nepoužívá (časovač je vlastní, v JS). Kdyby přehrávání selhalo,
   náhradou je `expo-audio`.
-- **Dvě verze Reactu v jednom workspace.** Web vyžaduje ≥ 19.2.7 (react-router),
-  Expo SDK pinuje 19.2.3 – jedna společná verze tedy nejde. Do mobilního bundlu
-  se dostane právě jedna díky `metro.config.js`: `nodeModulesPaths` v pevném
-  pořadí (mobil před kořenem) a `disableHierarchicalLookup`. `expo-doctor`
-  proto hlásí dvě varování; jsou to dvě strany téhož rozhodnutí.
+- **Jedna verze Reactu v celém workspace.** Web i mobil používají verzi, kterou
+  pinuje Expo SDK (SDK 58: 19.3.0); drží ji `overrides` v kořenovém
+  `package.json`. Při upgradu Expa je potřeba ji zvednout i u webů.
 - Špatně nastavené hodiny na zařízení: budoucí `recorded_at` se ořízne, minulost se přijme.
 - Streamovací token 24 h: stahování dlouhých knih a streamování musí umět obnovit token.
 - Web dál posílá bez `recorded_at` (server dosadí "teď"), pravidlo "novější vyhrává"

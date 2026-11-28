@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ElementRef } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { StyleSheet, TextInput, View } from 'react-native'
 import { LinearGradient } from 'expo-linear-gradient'
 import * as Device from 'expo-device'
@@ -11,6 +11,7 @@ import { Button } from '@/components/Button'
 import { InsecureNotice } from '@/components/InsecureNotice'
 import { T } from '@/components/T'
 import { useDownFromInput } from '@/lib/inputEscape'
+import type { TVView } from '@/lib/tv'
 import { displayServer, hasServerScheme, isInsecure, isLocalHost, serverCandidates } from '@/lib/serverUrl'
 import { loadRecentServers } from '@/lib/storage'
 import { colors, fonts, px, radius, safe } from '@/theme'
@@ -57,7 +58,7 @@ function ServerStep() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   // Šipka dolů z pole na Připojit (EditText ji sám nepustí).
-  const connectRef = useRef<ElementRef<typeof View>>(null)
+  const connectRef = useRef<TVView>(null)
   const escape = useDownFromInput(() => connectRef.current)
 
   useEffect(() => {

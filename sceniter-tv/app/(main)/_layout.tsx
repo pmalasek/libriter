@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef } from 'react'
-import { StyleSheet, View, useTVEventHandler } from 'react-native'
+import { StyleSheet, View } from 'react-native'
 import { Slot, router, usePathname } from 'expo-router'
 import { Glow } from '@/components/Glow'
 import { NAV_COLLAPSED, SideNav, type SideNavHandle } from '@/components/SideNav'
 import { setSectionBack } from '@/lib/nav'
+import { useTVEvents, type TVView } from '@/lib/tv'
 import { pathOf, sectionOf, type NavKey } from '@/lib/navItems'
 import { colors } from '@/theme'
 
@@ -21,7 +22,7 @@ const FOCUS_GIVE_UP_MS = 3000
 export default function MainLayout() {
   const current = sectionOf(usePathname())
   const nav = useRef<SideNavHandle>(null)
-  const content = useRef<View>(null)
+  const content = useRef<TVView>(null)
   const menuFocused = useRef(false)
   const selected = useRef<NavKey | null>(null)
   const retry = useRef<ReturnType<typeof setInterval>>(undefined)
@@ -66,7 +67,7 @@ export default function MainLayout() {
   // podržení šipky přes celou řadu po puštění do menu neskočí.
   const contentMoves = useRef(0)
   const leftAt = useRef<number | null>(null)
-  useTVEventHandler((e) => {
+  useTVEvents((e) => {
     if (e.eventType === 'right' && e.eventKeyAction === 1 && menuFocused.current) content.current?.requestTVFocus()
     if (e.eventType !== 'left') return
     if (e.eventKeyAction === 0) {

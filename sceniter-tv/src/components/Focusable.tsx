@@ -1,6 +1,7 @@
 import { forwardRef, useRef, useState, type ReactNode } from 'react'
-import { Animated, Pressable, type PressableProps, type StyleProp, type View, type ViewStyle } from 'react-native'
+import { Animated, Pressable, type PressableProps, type StyleProp, type ViewStyle } from 'react-native'
 import { card } from '@/theme'
+import { hostRef, type TVView } from '@/lib/tv'
 
 export interface FocusableProps extends Omit<PressableProps, 'children' | 'style'> {
   style?: StyleProp<ViewStyle>
@@ -13,7 +14,7 @@ export interface FocusableProps extends Omit<PressableProps, 'children' | 'style
  * Základ všeho, na co jde ovladačem najet: plynulé zvětšení při zaměření
  * (nativní animace, nezatěžuje JS) a stav focused pro vzhled potomků.
  */
-export const Focusable = forwardRef<View, FocusableProps>(function Focusable(
+export const Focusable = forwardRef<TVView, FocusableProps>(function Focusable(
   { style, scale = card.focusScale, children, onFocus, onBlur, ...rest },
   ref,
 ) {
@@ -27,7 +28,7 @@ export const Focusable = forwardRef<View, FocusableProps>(function Focusable(
 
   return (
     <Pressable
-      ref={ref}
+      ref={hostRef(ref)}
       {...rest}
       onFocus={(e) => {
         setFocused(true)

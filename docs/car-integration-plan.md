@@ -14,13 +14,13 @@ chybí tohle:
 | Android Auto: deklarace v manifestu (`automotive_app_desc.xml`) | chybí → AA aplikaci nevypíše |
 | Android Auto: strom knihovny (`onGetLibraryRoot/onGetChildren/onGetItem/onSetMediaItems`) | RNTP je nemá implementované ([MusicService.kt](../node_modules/react-native-track-player/android/src/main/java/com/doublesymmetry/trackplayer/service/MusicService.kt) `InnerMediaSessionCallback`) → prázdný seznam, z auta nejde nic spustit |
 | CarPlay: entitlement `com.apple.developer.carplay-audio` | chybí, nutno požádat Apple |
-| CarPlay: scéna `CPTemplateApplicationScene` + šablony | chybí; UIScene cyklus už ale máme ([withIosSceneLifecycle.js](../libriter-mobile/plugins/withIosSceneLifecycle.js)) – to je dobrý základ |
+| CarPlay: scéna `CPTemplateApplicationScene` + šablony | chybí; UIScene cyklus už ale máme (od Expo SDK 58 ho generuje `expo prebuild`) – to je dobrý základ |
 | Spuštění přehrávání bez UI | **hlavní překážka**: `playBook`/`openSession`/`load`, ukládání pozice a počítání poslechu žijí v React kontextu [PlayerProvider.tsx](../libriter-mobile/src/player/PlayerProvider.tsx#L206-L285). Auto často startuje aplikaci bez obrazovky (headless) → nic by se nepřehrálo ani neuložilo |
 | Token na zamčeném telefonu | ✅ už řešeno – `AFTER_FIRST_UNLOCK` v [storage.ts](../libriter-mobile/src/auth/storage.ts) |
 | Now playing metadata, Speech/SpokenAudio kategorie | ✅ už nastaveno v [setup.ts](../libriter-mobile/src/player/setup.ts) |
 
 `android/` je v `.gitignore` (prebuild) → všechny nativní změny musí jít přes
-config pluginy v `plugins/`, stejně jako stávající `withIosSceneLifecycle`.
+config pluginy v `plugins/`, stejně jako stávající `withAndroidReleaseSigning`.
 
 ---
 
@@ -94,7 +94,7 @@ do cache (`expo-file-system`) a předávat `file://`/`content://` URI.
    - volitelně `onSearch`/`onGetSearchResult` → `RemotePlaySearch` (hlasové
      „Ok Google, pusť … v Libriteru") – může být až v druhé vlně.
    - Alternativa: přejít na fork lovegaoshi/react-native-track-player
-     (má `setBrowseTree` a `RemotePlayId` hotové) – ověřit kompatibilitu s RN 0.86
+     (má `setBrowseTree` a `RemotePlayId` hotové) – ověřit kompatibilitu s RN 0.88
      / novou architekturou; pokud sedí, ušetří to vlastní patch.
 3. **Headless start** – RNTP při připojení `com.google.android.projection.gearhead`
    startuje službu i headless JS; zajistit, že `service.ts` zavolá
@@ -115,10 +115,10 @@ do cache (`expo-file-system`) a předávat `file://`/`content://` URI.
      `MPRemoteCommandCenter`, které RNTP už plní) + tlačítko rychlosti
      `CPNowPlayingPlaybackRateButton`,
    - JS API: `setTree(nodes)`, `onSelect`, `onConnect/onDisconnect`.
-   - Alternativa: knihovna `react-native-carplay` – ověřit podporu RN 0.86 /
+   - Alternativa: knihovna `react-native-carplay` – ověřit podporu RN 0.88 /
      new architecture a scénového cyklu; vlastní modul je malý (jen list šablony),
      proto ho doporučuji jako výchozí volbu.
-3. **Rozšířit `withIosSceneLifecycle.js`** (nebo nový `withCarPlay.js`) –
+3. **Nový config plugin `withCarPlay.js`** –
    do `UIApplicationSceneManifest.UISceneConfigurations` přidat roli
    `CPTemplateApplicationSceneSessionRoleApplication` se
    `UISceneDelegateClassName` CarPlay delegáta; `UIApplicationSupportsMultipleScenes` zůstává `false`

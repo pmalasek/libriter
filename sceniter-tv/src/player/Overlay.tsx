@@ -7,6 +7,7 @@ import { formatClock, languageName, trackLabel, type AspectRatio, type Playback 
 import { Button } from '@/components/Button'
 import { T } from '@/components/T'
 import { colors, px, radius, safe } from '@/theme'
+import { hostRef, type TVView } from '@/lib/tv'
 
 function endsAt(remainingSec: number, locale: string): string {
   const d = new Date(Date.now() + remainingSec * 1000)
@@ -18,7 +19,7 @@ function endsAt(remainingSec: number, locale: string): string {
 }
 
 /** Horní a spodní lišta: název, posuvník (drží fokus), čas a řada tlačítek. */
-export const Chrome = forwardRef<View, {
+export const Chrome = forwardRef<TVView, {
   title: string
   subtitle?: string
   time: number
@@ -85,7 +86,7 @@ export const Chrome = forwardRef<View, {
         {/* Posuvník: jediný prvek, který má fokus i při skryté liště – jinak by
             Android nedoručil šipky do aplikace. Šipky přetáčí, OK pozastaví. */}
         <Pressable
-          ref={seekRef}
+          ref={hostRef(seekRef)}
           focusable
           onFocus={() => {
             setSeekFocused(true)

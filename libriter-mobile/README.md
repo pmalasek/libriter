@@ -157,30 +157,19 @@ nebo `rm -rf ios` ho zahodí. Natrvalo patří do `app.json` jako
 Aplikace podepsaná bezplatným účtem po 7 dnech přestane jít spustit; stačí ji
 znovu nahrát přes `just mobile-ios`.
 
-## Vlastní config plugin: UIScene
+## UIScene
 
 Nejnovější iOS SDK aplikaci bez scénového životního cyklu při startu vůbec
-nepustí. Expo SDK 58 už projekt generuje se `SceneDelegate`, SDK 57 – na kterém
-tahle aplikace stojí – ještě ne, ačkoliv třídu `ExpoAppSceneDelegate` v balíčku
-`expo` má. Chybějící kousek doplňuje
-[`plugins/withIosSceneLifecycle.js`](plugins/withIosSceneLifecycle.js): scene
-manifest v `Info.plist`, `SceneDelegate.swift` zařazený do Xcode projektu a
-úprava `AppDelegate`.
+nepustí. Od Expo SDK 58 generuje `expo prebuild` projekt rovnou se
+`SceneDelegate.swift` a scene manifestem v `Info.plist`, takže vlastní config
+plugin, který to na SDK 57 doplňoval, už není potřeba.
 
-Po přechodu na SDK 58 se plugin i jeho zápis v `app.json` můžou smazat.
+## Jedna verze Reactu
 
-## Dvě verze Reactu
-
-Web vyžaduje React ≥ 19.2.7 (react-router), Expo SDK si pinuje 19.2.3. Jedna
-společná verze tedy nejde a obě leží vedle sebe: kořenové `node_modules` mají
-verzi webu, `libriter-mobile/node_modules` verzi Expa.
-
-Do bundlu se dostane právě jedna – zařizuje to `metro.config.js`: hledání
-balíčků je zúžené na dvě cesty v pevném pořadí a hierarchické prohledávání
-nadřazených adresářů je vypnuté, takže `require('react')` z čehokoliv skončí
-u verze, kterou má u sebe mobil. `npx expo-doctor` proto hlásí dvě varování
-(duplicitní React, upravený Metro config); jsou to dvě strany téhož vědomého
-rozhodnutí.
+Web i mobil sdílejí jedinou kopii Reactu – tu, kterou si pinuje Expo SDK
+(u SDK 58 je to 19.3.0). Drží ji `overrides` v kořenovém `package.json`
+a stejné číslo v `package.json` webů i mobilu; při upgradu Expa se mění na
+všech místech naráz. `npx expo-doctor` má projít bez varování.
 
 ## `npm ci` rozbije iOS build
 

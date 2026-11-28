@@ -59,10 +59,11 @@
           }
         }
       ],
-      "./plugins/withIosSceneLifecycle",
       "./plugins/withAndroidReleaseSigning",
       "expo-localization",
-      "expo-background-task"
+      "expo-background-task",
+      "expo-font",
+      "expo-status-bar"
     ],
     "experiments": {
       "typedRoutes": true
