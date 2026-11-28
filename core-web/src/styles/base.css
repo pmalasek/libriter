@@ -322,6 +322,10 @@
     --aurora-1: oklch(var(--t-brand) / 0.14);
     --aurora-2: oklch(var(--t-metal) / 0.12);
     --aurora-3: oklch(var(--t-brand) / 0.08);
+    /* Kresba v pozadí (vlnité linky v AuroraBackdrop): sytá brand barva
+       a tmavší kov, aby byly na světlém pozadí vidět. */
+    --lines-cool: oklch(var(--t-brand) / 0.24);
+    --lines-warm: oklch(var(--t-primary) / 0.42);
 }
 
 .dark {
@@ -350,6 +354,9 @@
     --aurora-1: oklch(var(--t-brand) / 0.42);
     --aurora-2: oklch(var(--t-metal) / 0.08);
     --aurora-3: oklch(var(--t-brand) / 0.28);
+    /* Brand je v tmavém režimu tmavý – linky berou světlý highlight a kov. */
+    --lines-cool: oklch(var(--t-highlight) / 0.2);
+    --lines-warm: oklch(var(--t-metal) / 0.36);
 }
 
 /* Kovový gradient – tlačítka, průběh, velké nadpisy přes bg-clip-text. */
@@ -458,6 +465,23 @@
 
 @utility animate-aurora {
     animation: aurora-drift 48s ease-in-out infinite;
+
+    @media (prefers-reduced-motion: reduce) {
+        animation: none;
+    }
+}
+
+/*
+ * Pomalý posun kresby v pozadí. Posouvá se celá vrstva (transform na HTML
+ * prvku), ne cesty uvnitř SVG – kompozitor ji jen přesune, nic se nepřekresluje.
+ */
+@keyframes lines-drift {
+    from { transform: translate3d(0, 0, 0); }
+    to { transform: translate3d(-48px, 26px, 0); }
+}
+
+@utility animate-lines {
+    animation: lines-drift 60s ease-in-out infinite alternate;
 
     @media (prefers-reduced-motion: reduce) {
         animation: none;
