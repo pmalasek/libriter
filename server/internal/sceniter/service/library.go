@@ -255,7 +255,7 @@ type Home struct {
 	Continue []model.ContinueItem `json:"continue"`
 	// Libraries jsou řádky „nově přidané“ – jeden za každou zapnutou knihovnu
 	// v nastaveném pořadí; knihovna filmů plní Movies, seriálů Shows (seřazené
-	// podle nejnovějšího přidaného dílu).
+	// podle stáří nejnovějšího souboru).
 	Libraries []HomeLibrary   `json:"libraries"`
 	Watchlist []WatchlistItem `json:"watchlist"`
 }

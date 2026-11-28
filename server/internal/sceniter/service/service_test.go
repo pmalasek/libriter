@@ -146,21 +146,36 @@ func TestShowsSortedByLatestEpisode(t *testing.T) {
 	e := newEnv(t)
 	ctx := context.Background()
 	old := e.episode(t, "Arabela", 1, 1)
-	e.episode(t, "Bylo nebylo", 1, 1)
+	bylo := e.episode(t, "Bylo nebylo", 1, 1)
 	fresh := e.episode(t, "Arabela", 1, 2)
-	// Arabela přibyla dřív, ale její nejnovější díl je nejmladší ze všech.
-	for id, at := range map[uuid.UUID]string{old: "2026-01-01 10:00:00", fresh: "2026-03-01 10:00:00"} {
-		if _, err := e.conn.ExecContext(ctx, `UPDATE sc_episodes SET created_at = ?2 WHERE id = ?1`, id, at); err != nil {
+	// Záznamy v databázi vznikly v opačném pořadí než soubory na disku:
+	// Bylo nebylo má novější created_at seriálu i dílu, ale starší soubor.
+	// Rozhodovat musí mtime nejnovějšího souboru, ne created_at záznamu.
+	tOld := time.Date(2026, 1, 1, 10, 0, 0, 0, time.UTC)
+	tMid := time.Date(2026, 2, 1, 10, 0, 0, 0, time.UTC)
+	tFresh := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	for id, mtime := range map[uuid.UUID]time.Time{old: tOld, bylo: tMid, fresh: tFresh} {
+		if _, err := e.conn.ExecContext(ctx, `UPDATE sc_media_files SET mtime = ?2 WHERE episode_id = ?1`, id, mtime); err != nil {
 			t.Fatal(err)
 		}
+	}
+	// Druhý soubor u staršího dílu Arabely je ještě novější – bere se max(mtime) přes všechny soubory seriálu.
+	tNewest := time.Date(2026, 3, 15, 12, 0, 0, 0, time.UTC)
+	if _, err := e.store.SaveMedia(ctx, storage.SaveMediaInput{
+		FilePath: "Seriály/Arabela/s01e01-1080p.mkv", EpisodeID: &old, SizeBytes: 2, ModTime: tNewest,
+	}); err != nil {
+		t.Fatal(err)
 	}
 	if _, err := e.conn.ExecContext(ctx, `UPDATE sc_shows SET created_at = '2026-01-01 10:00:00' WHERE title = 'Arabela'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.conn.ExecContext(ctx, `UPDATE sc_shows SET created_at = '2026-02-01 10:00:00' WHERE title = 'Bylo nebylo'`); err != nil {
+	if _, err := e.conn.ExecContext(ctx, `UPDATE sc_shows SET created_at = '2026-05-01 10:00:00' WHERE title = 'Bylo nebylo'`); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.conn.ExecContext(ctx, `UPDATE sc_episodes SET created_at = '2026-02-01 10:00:00' WHERE id NOT IN (?1, ?2)`, old, fresh); err != nil {
+	if _, err := e.conn.ExecContext(ctx, `UPDATE sc_episodes SET created_at = '2026-01-01 10:00:00' WHERE id IN (?1, ?2)`, old, fresh); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.conn.ExecContext(ctx, `UPDATE sc_episodes SET created_at = '2026-05-01 10:00:00' WHERE id = ?1`, bylo); err != nil {
 		t.Fatal(err)
 	}
 
@@ -171,8 +186,11 @@ func TestShowsSortedByLatestEpisode(t *testing.T) {
 	if len(shows) != 2 || shows[0].Title != "Arabela" {
 		t.Fatalf("pořadí %+v", shows)
 	}
-	if want := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC); !shows[0].LatestEpisodeAt.Equal(want) {
-		t.Errorf("latest_episode_at %v, chci %v", shows[0].LatestEpisodeAt, want)
+	if !shows[0].LatestEpisodeAt.Equal(tNewest) {
+		t.Errorf("latest_episode_at %v, chci %v", shows[0].LatestEpisodeAt, tNewest)
+	}
+	if !shows[1].LatestEpisodeAt.Equal(tMid) {
+		t.Errorf("latest_episode_at druhého seriálu %v, chci %v", shows[1].LatestEpisodeAt, tMid)
 	}
 	asc, _ := e.store.ListShows(ctx, storage.ShowFilter{Sort: "added", Dir: "asc"})
 	if len(asc) != 2 || asc[0].Title != "Bylo nebylo" {
@@ -180,7 +198,7 @@ func TestShowsSortedByLatestEpisode(t *testing.T) {
 	}
 
 	// Domovská stránka: police seriálové knihovny má každý seriál jednou,
-	// seřazené podle nejnovějšího dílu.
+	// seřazené podle nejnovějšího souboru.
 	home, err := e.lib.Home(ctx, e.userID)
 	if err != nil {
 		t.Fatal(err)
@@ -193,6 +211,86 @@ func TestShowsSortedByLatestEpisode(t *testing.T) {
 	}
 	if row == nil || len(row.Shows) != 2 || row.Shows[0].Title != "Arabela" || row.Shows[1].Title != "Bylo nebylo" {
 		t.Fatalf("home %+v", row)
+	}
+}
+
+func TestMoviesSortedByLatestFile(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	pelisky, peliskyMedia := e.movie(t, "Pelíšky")
+	amadeus, amadeusMedia := e.movie(t, "Amadeus")
+
+	tOld := time.Date(2024, 5, 10, 8, 0, 0, 0, time.UTC)
+	tMid := time.Date(2025, 6, 20, 14, 0, 0, 0, time.UTC)
+	tNewest := time.Date(2026, 4, 2, 19, 30, 0, 0, time.UTC)
+
+	if _, err := e.conn.ExecContext(ctx, `UPDATE sc_media_files SET mtime = ?2 WHERE id = ?1`, peliskyMedia, tOld); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.conn.ExecContext(ctx, `UPDATE sc_media_files SET mtime = ?2 WHERE id = ?1`, amadeusMedia, tMid); err != nil {
+		t.Fatal(err)
+	}
+	// Amadeus má novější záznam v databázi, Pelíšky ale dostaly novější druhý soubor (4K verzi).
+	if _, err := e.conn.ExecContext(ctx, `UPDATE sc_movies SET created_at = '2024-01-01 00:00:00' WHERE id = ?1`, pelisky); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.conn.ExecContext(ctx, `UPDATE sc_movies SET created_at = '2026-11-01 00:00:00' WHERE id = ?1`, amadeus); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := e.store.SaveMedia(ctx, storage.SaveMediaInput{
+		FilePath: "Filmy/Pelíšky 4K.mkv", MovieID: &pelisky, SizeBytes: 2, ModTime: tNewest,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	movies, err := e.store.ListMovies(ctx, storage.MovieFilter{Sort: "added"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(movies) != 2 || movies[0].Title != "Pelíšky" || movies[1].Title != "Amadeus" {
+		t.Fatalf("pořadí filmů %+v", movies)
+	}
+	if !movies[0].LatestFileAt.Equal(tNewest) {
+		t.Errorf("latest_file_at Pelíšků %v, chci %v", movies[0].LatestFileAt, tNewest)
+	}
+	if !movies[1].LatestFileAt.Equal(tMid) {
+		t.Errorf("latest_file_at Amadea %v, chci %v", movies[1].LatestFileAt, tMid)
+	}
+	// created_at zůstává datem založení záznamu.
+	if want := time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC); !movies[0].CreatedAt.Equal(want) {
+		t.Errorf("created_at Pelíšků %v, chci %v", movies[0].CreatedAt, want)
+	}
+	if want := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC); !movies[1].CreatedAt.Equal(want) {
+		t.Errorf("created_at Amadea %v, chci %v", movies[1].CreatedAt, want)
+	}
+	detail, err := e.store.GetMovie(ctx, pelisky)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !detail.LatestFileAt.Equal(tNewest) {
+		t.Errorf("latest_file_at v detailu %v, chci %v", detail.LatestFileAt, tNewest)
+	}
+
+	asc, err := e.store.ListMovies(ctx, storage.MovieFilter{Sort: "added", Dir: "asc"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(asc) != 2 || asc[0].Title != "Amadeus" || asc[1].Title != "Pelíšky" {
+		t.Fatalf("filmy vzestupně %+v", asc)
+	}
+
+	home, err := e.lib.Home(ctx, e.userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row *HomeLibrary
+	for i := range home.Libraries {
+		if len(home.Libraries[i].Movies) > 0 {
+			row = &home.Libraries[i]
+		}
+	}
+	if row == nil || len(row.Movies) != 2 || row.Movies[0].Title != "Pelíšky" || row.Movies[1].Title != "Amadeus" {
+		t.Fatalf("home filmy %+v", row)
 	}
 }
 

@@ -14,13 +14,18 @@ import (
 	"mediater/internal/sceniter/model"
 )
 
+// movieLatestFile je čas změny (mtime) nejnovějšího souboru filmu; film bez
+// souborů (nebo bez mtime) má datum založení záznamu. Podle něj se řadí „added“.
+const movieLatestFile = `COALESCE((SELECT max(f.mtime) FROM sc_media_files f WHERE f.movie_id = m.id), m.created_at)`
+
 const movieCols = `
 	m.id, m.library_id, m.source_key, m.title, m.original_title, m.year, m.overview, m.tagline, m.runtime_min,
 	m.meta_provider, m.meta_id, m.external_ids_json, m.poster_path, m.backdrop_path, m.rating,
 	m.match_state, m.match_attempted_at, m.created_at, m.updated_at, m.poster_source, m.backdrop_source,
 	m.aspect_ratio,
 	(SELECT max(f.width) FROM sc_media_files f WHERE f.movie_id = m.id),
-	(SELECT max(f.height) FROM sc_media_files f WHERE f.movie_id = m.id)`
+	(SELECT max(f.height) FROM sc_media_files f WHERE f.movie_id = m.id),
+	` + movieLatestFile
 
 // mainMovieFile vybere hlavní soubor filmu: největší (nejlepší verzi).
 const mainMovieFile = `(SELECT id FROM sc_media_files WHERE movie_id = m.id ORDER BY size_bytes DESC, file_path LIMIT 1)`
@@ -33,11 +38,16 @@ func scanMovie(sc interface{ Scan(...any) error }, extra ...any) (model.Movie, e
 		year, runtime, rating               sql.NullInt64
 		width, height                       sql.NullInt64
 		attempted                           sql.NullTime
+		latest                              string
 	)
 	dest := []any{&m.ID, &m.LibraryID, &m.SourceKey, &m.Title, &orig, &year, &overview, &tagline, &runtime,
 		&provider, &metaID, &external, &poster, &bd, &rating, &m.MatchState, &attempted, &m.CreatedAt, &m.UpdatedAt,
-		&m.PosterSource, &m.BackdropSource, &aspect, &width, &height}
-	if err := sc.Scan(append(dest, extra...)...); err != nil {
+		&m.PosterSource, &m.BackdropSource, &aspect, &width, &height, &latest}
+	err := sc.Scan(append(dest, extra...)...)
+	if err != nil {
+		return m, err
+	}
+	if m.LatestFileAt, err = parseDBTime(latest); err != nil {
 		return m, err
 	}
 	m.OriginalTitle, m.Year, m.Overview, m.Tagline = ptrString(orig), ptrInt(year), ptrString(overview), ptrString(tagline)
@@ -130,8 +140,8 @@ func titleWhere(kind string, library uuid.UUID, query, genre, matchState string,
 // nebo hodnocení jdou vždy na konec; při shodě rozhoduje název vzestupně
 // a nakonec jedinečné id, aby stránky na sebe navazovaly.
 //
-// added je výraz pro klíč „added“ – u filmů datum přidání titulu, u seriálů
-// datum přidání nejnovějšího dílu (showLatestEpisode).
+// added je výraz pro klíč „added“ – čas změny (mtime) nejnovějšího souboru
+// filmu nebo dílu seriálu (movieLatestFile, showLatestEpisode).
 func titleOrder(sort, dir, added string) string {
 	desc := sort != "" && sort != "title"
 	switch dir {
@@ -182,11 +192,12 @@ func (s *Store) CountMovies(ctx context.Context, f MovieFilter) (int, error) {
 func (s *Store) ListMovies(ctx context.Context, f MovieFilter) ([]model.Movie, error) {
 	where, args := f.where()
 	// Hlavní soubor se dohledá až pro řádky na stránce.
+	added := strings.ReplaceAll(movieLatestFile, "m.", "t.")
 	q := `SELECT ` + strings.ReplaceAll(movieCols, "m.", "t.") + `,
 		(SELECT id FROM sc_media_files WHERE movie_id = t.id ORDER BY size_bytes DESC, file_path LIMIT 1),
 		(SELECT duration_sec FROM sc_media_files WHERE movie_id = t.id ORDER BY size_bytes DESC, file_path LIMIT 1)
 		FROM sc_movies t JOIN sc_libraries l ON l.id = t.library_id
-		WHERE ` + where + titleOrder(f.Sort, f.Dir, "t.created_at") + limitOffset(f.Limit, f.Offset)
+		WHERE ` + where + titleOrder(f.Sort, f.Dir, added) + limitOffset(f.Limit, f.Offset)
 
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
@@ -296,14 +307,16 @@ const showCols = `
 	s.poster_path, s.backdrop_path, s.rating, s.match_state, s.match_attempted_at, s.created_at, s.updated_at,
 	s.poster_source, s.backdrop_source, s.aspect_ratio`
 
-// showLatestEpisode je datum přidání nejnovějšího dílu se souborem;
-// seriál bez dílů má datum přidání seriálu. Podle něj se řadí „added“.
+// showLatestEpisode je čas změny (mtime) nejnovějšího souboru dílu seriálu;
+// seriál bez souborů (nebo bez mtime) má datum založení záznamu. Podle něj se řadí „added“.
 const showLatestEpisode = `
-	COALESCE((SELECT max(e.created_at) FROM sc_seasons se JOIN sc_episodes e ON e.season_id = se.id
-	   WHERE se.show_id = s.id AND EXISTS (SELECT 1 FROM sc_media_files f WHERE f.episode_id = e.id)), s.created_at)`
+	COALESCE((SELECT max(f.mtime) FROM sc_seasons se JOIN sc_episodes e ON e.season_id = se.id
+	   JOIN sc_media_files f ON f.episode_id = e.id WHERE se.show_id = s.id), s.created_at)`
 
-// showCounts spočítá řady a díly, které mají soubor, datum nejnovějšího dílu
-// a největší rozměry obrazu přes soubory dílů.
+var showAlias = strings.NewReplacer("= s.id", "= t.id", "s.created_at", "t.created_at")
+
+// showCounts spočítá řady a díly, které mají soubor, čas změny nejnovějšího
+// souboru dílu a největší rozměry obrazu přes soubory dílů.
 const showCounts = `
 	(SELECT count(DISTINCT se.id) FROM sc_seasons se JOIN sc_episodes e ON e.season_id = se.id
 	   WHERE se.show_id = s.id AND EXISTS (SELECT 1 FROM sc_media_files f WHERE f.episode_id = e.id)),
@@ -315,7 +328,7 @@ const showCounts = `
 	   JOIN sc_media_files f ON f.episode_id = e.id WHERE se.show_id = s.id)`
 
 // parseDBTime přečte čas z výrazu, který driver vrátí jako text
-// (sloupec bez deklarovaného typu, např. max(created_at)).
+// (sloupec bez deklarovaného typu, např. max(mtime)).
 func parseDBTime(v string) (time.Time, error) {
 	for _, layout := range []string{
 		"2006-01-02 15:04:05.999999999-07:00",
@@ -325,7 +338,7 @@ func parseDBTime(v string) (time.Time, error) {
 		time.RFC3339Nano,
 	} {
 		if t, err := time.Parse(layout, v); err == nil {
-			return t, nil
+			return t.UTC(), nil
 		}
 	}
 	return time.Time{}, fmt.Errorf("neznámý formát času %q", v)
@@ -400,9 +413,8 @@ func (s *Store) CountShows(ctx context.Context, f ShowFilter) (int, error) {
 // ListShows vrátí seriály, které mají aspoň jeden díl se souborem.
 func (s *Store) ListShows(ctx context.Context, f ShowFilter) ([]model.Show, error) {
 	where, args := f.where()
-	alias := strings.NewReplacer("= s.id", "= t.id", "s.created_at", "t.created_at")
-	cols := strings.ReplaceAll(showCols, "s.", "t.") + `, ` + alias.Replace(showCounts)
-	latest := alias.Replace(showLatestEpisode)
+	cols := strings.ReplaceAll(showCols, "s.", "t.") + `, ` + showAlias.Replace(showCounts)
+	latest := showAlias.Replace(showLatestEpisode)
 	q := `SELECT ` + cols + ` FROM sc_shows t JOIN sc_libraries l ON l.id = t.library_id
 		WHERE ` + where + titleOrder(f.Sort, f.Dir, latest) + limitOffset(f.Limit, f.Offset)
 	rows, err := s.db.QueryContext(ctx, q, args...)

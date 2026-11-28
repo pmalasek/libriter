@@ -76,20 +76,32 @@ func TestLibraryCover(t *testing.T) {
 		}
 	}
 
-	low, _ := e.movie(t, "Slabý")
-	top, _ := e.movie(t, "Nejlepší")
+	low, lowMedia := e.movie(t, "Slabý")
+	top, topMedia := e.movie(t, "Nejlepší")
+	newerTop, newerTopMedia := e.movie(t, "Stejně dobrý, novější soubor")
 	posterOnly, _ := e.movie(t, "Jen plakát")
 	for _, u := range []struct {
 		id               any
 		rating           int
 		backdrop, poster any
+		created          string
 	}{
-		{low, 50, "low-bd.jpg", "low-p.jpg"},
-		{top, 90, "top-bd.jpg", "top-p.jpg"},
-		{posterOnly, 99, nil, "only-p.jpg"},
+		{low, 50, "low-bd.jpg", "low-p.jpg", "2026-05-01 00:00:00"},
+		{top, 90, "top-bd.jpg", "top-p.jpg", "2026-05-01 00:00:00"},
+		{newerTop, 90, "newer-bd.jpg", "newer-p.jpg", "2024-01-01 00:00:00"},
+		{posterOnly, 99, nil, "only-p.jpg", "2026-05-01 00:00:00"},
 	} {
-		if _, err := e.conn.ExecContext(ctx, `UPDATE sc_movies SET rating = ?2, backdrop_path = ?3, poster_path = ?4 WHERE id = ?1`,
-			u.id, u.rating, u.backdrop, u.poster); err != nil {
+		if _, err := e.conn.ExecContext(ctx, `UPDATE sc_movies SET rating = ?2, backdrop_path = ?3, poster_path = ?4, created_at = ?5 WHERE id = ?1`,
+			u.id, u.rating, u.backdrop, u.poster, u.created); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for id, mtime := range map[any]time.Time{
+		lowMedia:      time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC),
+		topMedia:      time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC),
+		newerTopMedia: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC),
+	} {
+		if _, err := e.conn.ExecContext(ctx, `UPDATE sc_media_files SET mtime = ?2 WHERE id = ?1`, id, mtime); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -99,7 +111,7 @@ func TestLibraryCover(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, l := range list {
-		if l.ID == e.movieLib && (l.CoverPath == nil || *l.CoverPath != "top-bd.jpg" || l.CoverUpdatedAt == nil) {
+		if l.ID == e.movieLib && (l.CoverPath == nil || *l.CoverPath != "newer-bd.jpg" || l.CoverUpdatedAt == nil) {
 			t.Errorf("obrázek filmové knihovny: %v", l.CoverPath)
 		}
 	}
