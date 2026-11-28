@@ -349,6 +349,10 @@ func (s *Store) SaveMedia(ctx context.Context, in SaveMediaInput) (uuid.UUID, er
 	}
 	defer tx.Rollback() //nolint:errcheck
 
+	var mtime any
+	if !in.ModTime.IsZero() {
+		mtime = in.ModTime.UTC()
+	}
 	var id uuid.UUID
 	err = tx.QueryRowContext(ctx, `SELECT id FROM sc_media_files WHERE file_path = ?1`, in.FilePath).Scan(&id)
 	switch {
@@ -357,12 +361,12 @@ func (s *Store) SaveMedia(ctx context.Context, in SaveMediaInput) (uuid.UUID, er
 		_, err = tx.ExecContext(ctx, `
 			INSERT INTO sc_media_files (id, movie_id, episode_id, file_path, size_bytes, mtime)
 			VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
-			id, in.MovieID, in.EpisodeID, in.FilePath, in.SizeBytes, in.ModTime.UTC())
+			id, in.MovieID, in.EpisodeID, in.FilePath, in.SizeBytes, mtime)
 	case err == nil:
 		_, err = tx.ExecContext(ctx, `
 			UPDATE sc_media_files SET movie_id = ?2, episode_id = ?3, size_bytes = ?4, mtime = ?5
 			WHERE id = ?1`,
-			id, in.MovieID, in.EpisodeID, in.SizeBytes, in.ModTime.UTC())
+			id, in.MovieID, in.EpisodeID, in.SizeBytes, mtime)
 	}
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("save media: %w", err)

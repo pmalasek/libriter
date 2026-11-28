@@ -141,6 +141,9 @@ type Movie struct {
 	SourceKey        string     `json:"source_key"`
 	CreatedAt        time.Time  `json:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`
+	// LatestFileAt je čas změny (mtime) nejnovějšího souboru filmu (bez
+	// souborů = CreatedAt); podle něj se řadí „added“ a počítá štítek Nové.
+	LatestFileAt time.Time `json:"latest_file_at"`
 
 	// Odvozené pro výpisy: délka hlavního souboru a jeho ID.
 	DurationSec *float64   `json:"duration_sec,omitempty"`
@@ -184,7 +187,8 @@ type Show struct {
 	// Odvozené pro výpisy.
 	SeasonCount  int `json:"season_count"`
 	EpisodeCount int `json:"episode_count"`
-	// LatestEpisodeAt je datum přidání nejnovějšího dílu (bez dílů = CreatedAt).
+	// LatestEpisodeAt je čas změny (mtime) nejnovějšího souboru dílu (bez
+	// souborů = CreatedAt); podle něj se řadí „added“ a počítá štítek Nové.
 	LatestEpisodeAt time.Time `json:"latest_episode_at"`
 	// VideoWidth/VideoHeight jsou největší rozměry obrazu přes soubory dílů.
 	VideoWidth  *int `json:"video_width,omitempty"`
