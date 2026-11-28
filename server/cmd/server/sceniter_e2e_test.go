@@ -72,8 +72,17 @@ func TestSceniterEndToEnd(t *testing.T) {
 		}
 	}
 	videoRoot := t.TempDir()
-	makeVideo(t, filepath.Join(videoRoot, "Filmy", "Pelíšky (1999).mp4"), "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac")
-	makeVideo(t, filepath.Join(videoRoot, "Filmy", "Amadeus-1984-CZ-Dab.mkv"), "-c:v", "libx264", "-preset", "ultrafast", "-g", "25", "-c:a", "ac3")
+	peliskyPath := filepath.Join(videoRoot, "Filmy", "Pelíšky (1999).mp4")
+	amadeusPath := filepath.Join(videoRoot, "Filmy", "Amadeus-1984-CZ-Dab.mkv")
+	makeVideo(t, peliskyPath, "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac")
+	makeVideo(t, amadeusPath, "-c:v", "libx264", "-preset", "ultrafast", "-g", "25", "-c:a", "ac3")
+	// Pelíšky mají novější soubor než Amadeus – sort=added řadí podle mtime souboru.
+	if err := os.Chtimes(peliskyPath, time.Now(), time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(amadeusPath, time.Now(), time.Date(2020, 1, 15, 12, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatal(err)
+	}
 	makeVideo(t, filepath.Join(videoRoot, "Seriály", "Docent", "S01", "Docent - 01x01 - Lesní vražda.mkv"), "-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac")
 	if err := os.WriteFile(filepath.Join(videoRoot, "Filmy", "Pelíšky (1999).cs.srt"),
 		[]byte("1\n00:00:01,000 --> 00:00:02,000\nAhoj\n"), 0o644); err != nil {
@@ -176,7 +185,9 @@ func TestSceniterEndToEnd(t *testing.T) {
 	// Stránkování: druhý film abecedně je na druhé stránce po jednom.
 	var other struct {
 		Items []struct {
-			Title string `json:"title"`
+			Title        string    `json:"title"`
+			CreatedAt    time.Time `json:"created_at"`
+			LatestFileAt time.Time `json:"latest_file_at"`
 		} `json:"items"`
 		Total int `json:"total"`
 	}
@@ -199,6 +210,24 @@ func TestSceniterEndToEnd(t *testing.T) {
 	e.json("GET", "/api/v1/sceniter/movies?sort=year", nil, &other)
 	if len(other.Items) != 2 || other.Items[0].Title != "Pelíšky" {
 		t.Errorf("rok bez směru (od nejnovějšího): %+v", other)
+	}
+	other.Items = nil
+	e.json("GET", "/api/v1/sceniter/movies?sort=added", nil, &other)
+	if len(other.Items) != 2 || other.Items[0].Title != "Pelíšky" || other.Items[1].Title != "Amadeus" {
+		t.Errorf("stáří souboru (od nejnovějšího): %+v", other)
+	} else {
+		// latest_file_at nese mtime souboru, created_at zůstává datem záznamu (teď).
+		if want := time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC); !other.Items[0].LatestFileAt.Equal(want) {
+			t.Errorf("latest_file_at Pelíšků %v, chci %v", other.Items[0].LatestFileAt, want)
+		}
+		if other.Items[0].CreatedAt.Before(time.Now().Add(-time.Hour)) {
+			t.Errorf("created_at Pelíšků %v má být datum založení záznamu", other.Items[0].CreatedAt)
+		}
+	}
+	other.Items = nil
+	e.json("GET", "/api/v1/sceniter/movies?sort=added&dir=asc", nil, &other)
+	if len(other.Items) != 2 || other.Items[0].Title != "Amadeus" || other.Items[1].Title != "Pelíšky" {
+		t.Errorf("stáří souboru vzestupně: %+v", other)
 	}
 	other.Items = nil
 	e.json("GET", "/api/v1/sceniter/movies?q=PELISKY", nil, &other)

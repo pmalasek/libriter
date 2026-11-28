@@ -24,6 +24,7 @@ type MovieSummary struct {
 	SourceKey        string     `json:"source_key"`
 	CreatedAt        time.Time  `json:"created_at"`
 	UpdatedAt        time.Time  `json:"updated_at"`
+	LatestFileAt     time.Time  `json:"latest_file_at"`
 	DurationSec      *float64   `json:"duration_sec,omitempty"`
 	MediaID          *uuid.UUID `json:"media_id,omitempty"`
 }
@@ -34,7 +35,8 @@ func (m Movie) Summary() MovieSummary {
 		ID: m.ID, LibraryID: m.LibraryID, Title: m.Title, OriginalTitle: m.OriginalTitle, Year: m.Year,
 		PosterPath: m.PosterPath, BackdropPath: m.BackdropPath, Rating: m.Rating,
 		MatchState: m.MatchState, MatchAttemptedAt: m.MatchAttemptedAt, SourceKey: m.SourceKey,
-		CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, DurationSec: m.DurationSec, MediaID: m.MediaID,
+		CreatedAt: m.CreatedAt, UpdatedAt: m.UpdatedAt, LatestFileAt: m.LatestFileAt,
+		DurationSec: m.DurationSec, MediaID: m.MediaID,
 	}
 }
 

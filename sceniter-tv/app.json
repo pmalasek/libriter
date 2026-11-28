@@ -13,6 +13,7 @@
       "bundleIdentifier": "cz.sceniter.tv",
       "appleTeamId": "QL5UHGHK98",
       "buildNumber": "11",
+      "buildNumber": "11",
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
         "NSAppTransportSecurity": {
@@ -22,6 +23,7 @@
     },
     "android": {
       "package": "cz.sceniter.tv",
+      "versionCode": 11,
       "versionCode": 11,
       "usesCleartextTraffic": true,
       "blockedPermissions": [

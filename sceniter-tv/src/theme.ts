@@ -54,6 +54,9 @@ export const colors = {
   /** Skvrny záře v pozadí (Glow): brand a kov tématu – krytí určuje Glow. */
   glowCool: lchHex(t.brand),
   glowWarm: lchHex(t.metal),
+  /** Kresba vlnitých linek v pozadí (Glow): světlý highlight a kov – krytí určuje Glow. */
+  linesCool: lchHex(t.highlight),
+  linesWarm: lchHex(t.metal),
 }
 
 /** Barva pozadí s průhledností – přechody nad obrázky a menu. */

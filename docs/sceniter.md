@@ -79,8 +79,11 @@ soubory na disku zůstávají. Soubory mimo knihovny scanner ignoruje.
 Domovská stránka začíná bannerem doporučených titulů – nejnovějších s obrázkem
 pozadí, střídavě z knihoven (nejvýš pět, samy se střídají). Pod ním jsou police
 *Pokračovat ve sledování*, nově přidané v každé knihovně a *Chci vidět*.
-Štítek **Nové** dostane titul přidaný v posledních 14 dnech (seriál podle
-nejnovějšího dílu), **4K** titul, jehož největší soubor má obraz 4K.
+„Nově přidané“ i řazení **Přidáno** se řídí časem změny (mtime) nejnovějšího
+souboru titulu – u seriálu přes soubory všech dílů – ne datem, kdy titul
+vznikl v databázi (pole `latest_file_at` u filmu, `latest_episode_at`
+u seriálu). Štítek **Nové** dostane titul, jehož nejnovější soubor je mladší
+14 dní, **4K** titul, jehož největší soubor má obraz 4K.
 
 Na telefonu vede spodní lišta na Domů, **Procházet**, Hledat a Chci vidět;
 Procházet ukazuje knihovny jako dlaždice s obrázkem z jejich obsahu (pozadí
@@ -229,7 +232,7 @@ Vše pod `/api/v1/sceniter`. Přehrávací cesty nesou streamovací token v adre
 | `GET /config` | přihlášený | Je Sceniter zapnutý, zdroje metadat, převody |
 | `GET /home` | reader | Pokračovat, nově přidané po knihovnách, seznam |
 | `GET /libraries` | reader | Zapnuté knihovny v pořadí (menu) |
-| `GET /movies`, `/shows` | reader | Výpis (`?library=&q=&genre=&sort=title\|year\|added\|rating`) |
+| `GET /movies`, `/shows` | reader | Výpis (`?library=&q=&genre=&sort=title\|year\|added\|rating`; `added` = čas nejnovějšího souboru) |
 | `GET /movies/{id}`, `/shows/{id}`, `/episodes/{id}` | reader | Detail se soubory, obsazením a stavem uživatele |
 | `GET /movies/{id}/similar`, `/shows/{id}/similar` | reader | Podobné tituly (stejná knihovna, společné žánry) |
 | `GET /people/{id}` | reader | Osoba a její filmy a seriály v knihovně |

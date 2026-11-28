@@ -76,11 +76,15 @@ export function libraryCoverUrl(lib: Pick<Library, 'cover_path' | 'cover_updated
   return imageUrl(lib.cover_path, lib.cover_updated_at, width)
 }
 
-/** Jak dlouho je titul „nový“ (štítek Nové) – od přidání, u seriálu od posledního dílu. */
+/** Jak dlouho je titul „nový“ (štítek Nové) – od času změny jeho nejnovějšího souboru. */
 export const NEW_TITLE_DAYS = 14
 
-export function isNewTitle(title: { created_at: string; latest_episode_at?: string }, now = Date.now()): boolean {
-  const added = Date.parse(title.latest_episode_at ?? title.created_at)
+export function isNewTitle(
+  title: { created_at: string; latest_file_at?: string; latest_episode_at?: string },
+  now = Date.now(),
+): boolean {
+  // created_at jen jako záloha pro starší server bez latest_file_at.
+  const added = Date.parse(title.latest_episode_at ?? title.latest_file_at ?? title.created_at)
   return Number.isFinite(added) && now - added < NEW_TITLE_DAYS * 24 * 3600 * 1000
 }
 

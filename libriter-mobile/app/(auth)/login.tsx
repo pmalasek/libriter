@@ -8,6 +8,7 @@ import { isInsecure, isLocalHost, serverCandidates, t as translate } from 'libri
 import { useAuth } from '@/auth/AuthProvider'
 import { biometricsAvailable, clearCredentials, hasSavedCredentials, loadCredentials, saveCredentials } from '@/auth/credentials'
 import { Button } from '@/components/ui/Button'
+import { BackdropLines } from '@/components/BackdropLines'
 import { GlassCard } from '@/components/ui/GlassCard'
 import { Body, Heading, Muted } from '@/components/ui/Text'
 import { fonts, radius, spacing, useTheme } from '@/theme'
@@ -86,6 +87,7 @@ export default function LoginScreen() {
 
   return (
     <KeyboardAvoidingView style={{ flex: 1, backgroundColor: colors.background }} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
+      <BackdropLines />
       <ScrollView contentContainerStyle={[styles.content, { paddingTop: insets.top + spacing.xl }]} keyboardShouldPersistTaps="handled">
         <GlassCard glow>
           <Heading size={34}>Libriter</Heading>

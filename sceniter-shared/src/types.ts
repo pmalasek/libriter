@@ -120,6 +120,8 @@ export interface Movie {
   source_key: string
   created_at: string
   updated_at: string
+  /** Čas změny nejnovějšího souboru (bez souborů = created_at); podle něj se řadí „Přidáno“. */
+  latest_file_at: string
   /** Délka hlavního souboru (s). */
   duration_sec?: number
   /** Hlavní soubor filmu – ten se přehrává. */
@@ -148,6 +150,7 @@ export type MovieSummary = Pick<
   | 'source_key'
   | 'created_at'
   | 'updated_at'
+  | 'latest_file_at'
   | 'duration_sec'
   | 'media_id'
 >
@@ -182,7 +185,7 @@ export interface Show {
   updated_at: string
   season_count: number
   episode_count: number
-  /** Kdy přibyl nejnovější díl (bez dílů = created_at); podle něj se řadí „Přidáno“. */
+  /** Čas změny nejnovějšího souboru dílu (bez souborů = created_at); podle něj se řadí „Přidáno“. */
   latest_episode_at: string
   /** Největší rozměry obrazu přes soubory dílů (štítek 4K). */
   video_width?: number
