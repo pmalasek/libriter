@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { fonts, spacing, useTheme } from '@/theme'
 import { Body } from './ui/Text'
+import { BackdropLines } from './BackdropLines'
 
 /** Kolik místa dole zabere lišta tabů s kapslí přehrávače. */
 const BOTTOM_SPACE = 160
@@ -35,6 +36,7 @@ export function Screen({
   // vlastní odsazení a obojí by se sečetlo (viz ListScreen).
   return (
     <View style={{ flex: 1, paddingTop: top ? insets.top : 0, backgroundColor: colors.background }}>
+      <BackdropLines />
       <ScrollView
         style={styles.scroll}
         contentInsetAdjustmentBehavior="never"

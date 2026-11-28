@@ -3,6 +3,7 @@ import { FlatList, Platform, RefreshControl, StyleSheet, View, type ListRenderIt
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 
 import { spacing, useTheme } from '@/theme'
+import { BackdropLines } from './BackdropLines'
 
 /** Kolik místa dole zabere lišta tabů s kapslí přehrávače. */
 const BOTTOM_SPACE = 160
@@ -45,6 +46,7 @@ export function ListScreen<T>({
 
   return (
     <View style={{ flex: 1, paddingTop: insets.top, backgroundColor: colors.background }}>
+      <BackdropLines />
       <FlatList
         key={listKey}
         style={styles.list}
