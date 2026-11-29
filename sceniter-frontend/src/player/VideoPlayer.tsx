@@ -852,7 +852,7 @@ export function VideoPlayer({
       {/* Spodní lišta: jen časy a posuvník, žádná tlačítka, která by šla trefit omylem. */}
       <div
         className={cn(
-          'pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-4 pt-16 pb-[max(0.75rem,env(safe-area-inset-bottom))] transition-opacity duration-300 sm:px-6',
+          'pointer-events-none absolute inset-x-0 bottom-0 bg-gradient-to-t from-black/80 to-transparent px-4 pt-16 pb-[max(2rem,calc(env(safe-area-inset-bottom)+1rem))] transition-opacity duration-300 sm:px-6 sm:pb-12',
           chrome ? 'opacity-100' : 'opacity-0',
         )}
       >
