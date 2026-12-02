@@ -8,6 +8,8 @@ import { PosterCard } from '@/components/Cards'
 import { Row } from '@/components/Row'
 import { ErrorView, Loading } from '@/components/States'
 import { T } from '@/components/T'
+import { isTV } from '@/lib/device'
+import { PersonPhone } from '@/phone/PersonPhone'
 import { openMovie, openShow } from '@/lib/nav'
 import { posterImage } from '@/lib/titles'
 import { card, colors, px, safe } from '@/theme'
@@ -18,6 +20,7 @@ export default function PersonScreen() {
   const person = usePerson(id)
   const p = person.data
   if (!p) return person.isError ? <ErrorView onRetry={() => void person.refetch()} /> : <Loading />
+  if (!isTV) return <PersonPhone person={p} />
 
   const movies = p.credits.flatMap((c) => (c.movie ? [c.movie] : []))
   const shows = p.credits.flatMap((c) => (c.show ? [c.show] : []))

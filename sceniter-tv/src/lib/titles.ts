@@ -42,7 +42,8 @@ export function metaLine(t: {
   const secs = t.duration_sec || (t.runtime_min ? t.runtime_min * 60 : 0)
   if (secs) parts.push(formatDuration(secs))
   if (t.genres?.length) parts.push(t.genres.slice(0, 3).join(', '))
-  if (t.rating) parts.push(`★ ${t.rating.toFixed(1)}`)
+  // Server posílá hodnocení v procentech (0–100); zobrazuje se na stupnici 0–10.
+  if (t.rating) parts.push(`★ ${(t.rating / 10).toFixed(1)}`)
   return parts.join('  ·  ')
 }
 

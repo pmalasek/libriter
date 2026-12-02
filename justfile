@@ -389,6 +389,13 @@ tv-deps:
         echo "TV aplikaci sestavuj jako běžný uživatel, ne přes sudo." >&2
         exit 1
     fi
+    # Do 1.2.x měla aplikace jen TV ikonu, kterou plugin config-tv kopíroval
+    # i do mipmap/ic_launcher*.png. S adaptivní ikonou telefonu (.webp) by
+    # kolidovala – vygenerovaný android/ se jednou postaví znovu.
+    if [ -e android/app/src/main/res/drawable/tv_icon.png ]; then
+        echo "android/ je z doby jen-TV ikony – generuji znovu."
+        rm -rf android
+    fi
     npm ci
 
 # Metro bundler TV aplikace (pro už nainstalovaný debug build)
@@ -408,13 +415,42 @@ tv-android: tv-deps
 
 # V simulátoru Apple TV (jen macOS + Xcode s tvOS SDK)
 [working-directory('sceniter-tv')]
-tv-ios: tv-deps
+tv-ios: tv-deps (tv-ios-prebuild "tv")
+    EXPO_TV=1 npx expo run:ios
+
+# device: jméno nebo UDID připojeného zařízení, "" = vybrat ze seznamu.
+# Na iPhonu / iPadu: bez device v simulátoru, s device na zařízení
+[working-directory('sceniter-tv')]
+phone-ios device="-": tv-deps (tv-ios-prebuild "phone")
     #!/usr/bin/env bash
     set -euo pipefail
-    EXPO_TV=1 npx expo prebuild --platform ios
+    case "{{device}}" in
+        -) npx expo run:ios ;;
+        "") npx expo run:ios --device ;;
+        *) npx expo run:ios --device "{{device}}" ;;
+    esac
+
+# Složka ios/ je jedna pro Apple TV i iPhone (jiné SDK, jiný Podfile): při
+# změně cíle se generuje načisto. Cíl si pamatuje v ios/.target; projekt
+# z doby před telefonní verzí (bez značky) je tvOS.
+[working-directory('sceniter-tv')]
+[private]
+tv-ios-prebuild target:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    case "{{target}}" in
+        tv) export EXPO_TV=1 ;;
+        phone) unset EXPO_TV ;;
+        *) echo "Neznámý cíl {{target}} (tv | phone)." >&2; exit 1 ;;
+    esac
+    if [ -d ios ] && [ "$(cat ios/.target 2>/dev/null || echo tv)" != "{{target}}" ]; then
+        echo "ios/ je pro jiný cíl – generuji znovu pro {{target}}."
+        rm -rf ios
+    fi
+    npx expo prebuild --platform ios
+    echo "{{target}}" > ios/.target
     echo "export NODE_BINARY=$(command -v node)" > ios/.xcode.env.local
     (cd ios && pod install)
-    EXPO_TV=1 npx expo run:ios
 
 # Release APK k ruční instalaci (sideload na Google TV) → sceniter-tv/dist/sceniter-tv.apk
 tv-apk: (tv-android-release "assembleRelease" "apk/release/app-release.apk" "sceniter-tv.apk")
@@ -426,24 +462,27 @@ tv-aab: tv-version (tv-android-release "bundleRelease" "bundle/release/app-relea
 # Store) nebo release-testing (ad hoc na registrovaná zařízení).
 #
 # Release IPA pro Apple TV → sceniter-tv/dist/Sceniter.ipa
-tv-ipa method="app-store-connect": tv-version (tv-ios-release method "export")
+tv-ipa method="app-store-connect": tv-version (tv-ios-release method "export" "tv")
+
+# Release IPA pro iPhone a iPad → sceniter-tv/dist/Sceniter-iOS.ipa
+phone-ipa method="app-store-connect": tv-version (tv-ios-release method "export" "phone")
 
 # Jedno číslo buildu i verze pro obě platformy; na Linuxu jen Android.
 # bump: patch|minor|major|build|none, bez něj se zeptá.
 #
-# Zvýší verzi a sestaví AAB i IPA → sceniter-tv/dist/
+# Zvýší verzi a sestaví AAB (TV i telefon) a IPA pro Apple TV i iPhone → sceniter-tv/dist/
 tv-release bump="":
     #!/usr/bin/env bash
     set -euo pipefail
     LIBRITER_BUMP="{{bump}}" {{just_executable()}} tv-version
     recipes=(tv-android-release bundleRelease bundle/release/app-release.aab sceniter-tv.aab)
     if [ "$(uname)" = Darwin ]; then
-        recipes+=(tv-ios-release app-store-connect export)
+        recipes+=(tv-ios-release app-store-connect export tv tv-ios-release app-store-connect export phone)
     else
-        echo "Apple TV jde sestavit jen na macOS – vzniká jen AAB."
+        echo "Apple TV a iPhone jde sestavit jen na macOS – vzniká jen AAB."
     fi
     {{just_executable()}} "${recipes[@]}"
-    ls -lh {{tv_dir}}/dist/sceniter-tv.aab {{tv_dir}}/dist/Sceniter.ipa 2>/dev/null || true  # na Linuxu IPA chybí
+    ls -lh {{tv_dir}}/dist/sceniter-tv.aab {{tv_dir}}/dist/Sceniter.ipa {{tv_dir}}/dist/Sceniter-iOS.ipa 2>/dev/null || true  # na Linuxu IPA chybí
 
 # Zeptá se na zvýšení verze (patch/minor/major) a zvýší číslo buildu v app.json
 [private]
@@ -470,12 +509,17 @@ tv-android-release task artifact out: tv-deps
     echo "→ {{tv_dir}}/dist/{{out}}"
 
 # Sestaví release pro Apple TV a nahraje ho do App Store Connect (TestFlight)
-tv-testflight: tv-version (tv-ios-release "app-store-connect" "upload")
+tv-testflight: tv-version (tv-ios-release "app-store-connect" "upload" "tv")
 
-# destination: export (IPA do dist/) nebo upload (rovnou do App Store Connect)
+# Stejný záznam aplikace jako Apple TV, jen platforma iOS.
+# Sestaví release pro iPhone a iPad a nahraje ho do TestFlightu
+phone-testflight: tv-version (tv-ios-release "app-store-connect" "upload" "phone")
+
+# destination: export (IPA do dist/) nebo upload (rovnou do App Store Connect);
+# target: tv (Apple TV) nebo phone (iPhone a iPad)
 [working-directory('sceniter-tv')]
 [private]
-tv-ios-release method destination: tv-deps
+tv-ios-release method destination target: tv-deps (tv-ios-prebuild target)
     #!/usr/bin/env bash
     set -euo pipefail
     team="${LIBRITER_APPLE_TEAM:-$(node -p "require('./app.json').expo.ios.appleTeamId ?? ''")}"
@@ -483,14 +527,12 @@ tv-ios-release method destination: tv-deps
         echo "Chybí Apple Team ID: doplň ios.appleTeamId do app.json nebo nastav LIBRITER_APPLE_TEAM." >&2
         exit 1
     fi
-    EXPO_TV=1 npx expo prebuild --platform ios
-    echo "export NODE_BINARY=$(command -v node)" > ios/.xcode.env.local
-    (cd ios && pod install)
+    if [ "{{target}}" = tv ]; then platform=tvOS ipa=Sceniter.ipa; else platform=iOS ipa=Sceniter-iOS.ipa; fi
     out="$PWD/dist"
     archive="$PWD/ios/build/Sceniter.xcarchive"
     mkdir -p "$out"
     xcodebuild -workspace ios/Sceniter.xcworkspace -scheme Sceniter \
-        -configuration Release -destination 'generic/platform=tvOS' \
+        -configuration Release -destination "generic/platform=$platform" \
         -archivePath "$archive" -allowProvisioningUpdates \
         DEVELOPMENT_TEAM="$team" CODE_SIGN_STYLE=Automatic archive
     tmp="$(mktemp -d)"
@@ -518,13 +560,13 @@ tv-ios-release method destination: tv-deps
             rm -rf "$tmp"
             exit 1
         fi
-        mv "$tmp/Sceniter.ipa" "$out/"
+        mv "$tmp/Sceniter.ipa" "$out/$ipa"
     fi
     rm -rf "$tmp"
     if [ "{{destination}}" = upload ]; then
         echo "✓ Nahráno do App Store Connect – v TestFlightu se build objeví po zpracování (obvykle 10–30 min)."
     else
-        echo "→ {{tv_dir}}/dist/Sceniter.ipa"
+        echo "→ {{tv_dir}}/dist/$ipa"
     fi
 
 # Ikony, bannery a Top Shelf z sceniter-tv/assets/brand/ (po změně loga)

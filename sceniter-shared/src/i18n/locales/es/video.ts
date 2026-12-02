@@ -441,6 +441,10 @@ export default {
       expired: 'El código ha caducado.',
       newCode: 'Nuevo código',
       changeServer: 'Cambiar de servidor',
+      pairWithCode: 'Iniciar sesión con un código desde otro dispositivo',
+      usePassword: 'Iniciar sesión con contraseña',
+      showPassword: 'Mostrar contraseña',
+      serverTooOld: 'El servidor usa una versión antigua que no admite iniciar sesión desde el teléfono. Inicia sesión con un código.',
     },
     settings: {
       title: 'Ajustes',
@@ -459,6 +463,8 @@ export default {
       about: 'Acerca de',
       version: 'Versión {{version}}',
       appearance: 'Apariencia',
+      language: 'Idioma',
+      languageAccount: 'Como la cuenta ({{name}})',
       themeReload: 'Recargando con el nuevo tema… Si no ocurre nada, se aplicará la próxima vez que abras la app.',
     },
     nav: {

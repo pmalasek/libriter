@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native'
 import { Slot, router, usePathname } from 'expo-router'
 import { Glow } from '@/components/Glow'
 import { NAV_COLLAPSED, SideNav, type SideNavHandle } from '@/components/SideNav'
-import { setSectionBack } from '@/lib/nav'
+import { goSectionTop, setSectionBack } from '@/lib/nav'
 import { useTVEvents, type TVView } from '@/lib/tv'
 import { pathOf, sectionOf, type NavKey } from '@/lib/navItems'
 import { colors } from '@/theme'
@@ -19,7 +19,7 @@ const FOCUS_GIVE_UP_MS = 3000
  * (i na Domů) zaměří menu, Zpět z menu přejde na Domů, Zpět z menu na Domů
  * aplikaci opustí.
  */
-export default function MainLayout() {
+export function MainLayoutTV() {
   const current = sectionOf(usePathname())
   const nav = useRef<SideNavHandle>(null)
   const content = useRef<TVView>(null)
@@ -81,6 +81,8 @@ export default function MainLayout() {
   useEffect(() => {
     setSectionBack(() => {
       if (menuFocused.current) return false
+      // Hluboko ve stránce: nejdřív na první položku nahoře, odtud do menu.
+      if (goSectionTop()) return true
       nav.current?.focus()
       return true
     })

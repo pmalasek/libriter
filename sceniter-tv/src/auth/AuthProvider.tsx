@@ -7,10 +7,11 @@ import {
   setBaseUrl,
   setUnauthorizedHandler,
   type Session,
+  type UILanguage,
   type User,
 } from 'sceniter-shared'
 import { clearHomeCache } from '@/api/homeCache'
-import { loadServer, loadSession, saveServer, saveSession } from '@/lib/storage'
+import { loadLanguage, loadServer, loadSession, saveLanguage, saveServer, saveSession } from '@/lib/storage'
 
 type Status = 'loading' | 'needsServer' | 'needsPairing' | 'ready'
 
@@ -23,6 +24,9 @@ interface AuthValue {
   signOut: () => Promise<void>
   /** Zpět na zadání adresy serveru (párování jiného serveru). */
   changeServer: () => void
+  /** Jazyk rozhraní zvolený v zařízení; null = podle účtu (jinak systému). */
+  language: UILanguage | null
+  setLanguage: (lang: UILanguage | null) => Promise<void>
 }
 
 const AuthContext = createContext<AuthValue | null>(null)
@@ -33,14 +37,23 @@ export function useAuth(): AuthValue {
   return ctx
 }
 
-function applyLanguage(user: User | null) {
+/** Jazyk podle účtu, a když ho účet nemá (před přihlášením), podle systému. */
+export function accountLanguage(user: User | null): UILanguage {
   let system: string[] = []
   try {
     system = getLocales().map((l) => l.languageTag)
   } catch {
     // Bez informací o systému zůstane angličtina.
   }
-  const lang = resolveUILanguage(user?.ui_language, undefined, system)
+  return resolveUILanguage(user?.ui_language, undefined, system)
+}
+
+/**
+ * Volba v zařízení má přednost před účtem: televizi v obýváku může chtít
+ * rodina v jiném jazyce, než má na webu majitel účtu.
+ */
+function applyLanguage(user: User | null, override: UILanguage | null) {
+  const lang = override ?? accountLanguage(user)
   if (i18n.language !== lang) void i18n.changeLanguage(lang)
 }
 
@@ -52,6 +65,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [status, setStatus] = useState<Status>('loading')
   const [server, setServerState] = useState<string | null>(null)
   const [user, setUser] = useState<User | null>(null)
+  const [language, setLanguageState] = useState<UILanguage | null>(null)
 
   const signOut = useCallback(async () => {
     setAuthToken(null)
@@ -64,9 +78,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     let cancelled = false
     void (async () => {
-      const [url, session] = await Promise.all([loadServer(), loadSession()])
+      const [url, session, lang] = await Promise.all([loadServer(), loadSession(), loadLanguage()])
       if (cancelled) return
-      applyLanguage(session?.user ?? null)
+      setLanguageState(lang)
+      applyLanguage(session?.user ?? null, lang)
       if (!url) {
         setStatus('needsServer')
         return
@@ -105,14 +120,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       signIn: async (session) => {
         setAuthToken(session.token)
         setUser(session.user)
-        applyLanguage(session.user)
+        applyLanguage(session.user, language)
         await saveSession(session)
         setStatus('ready')
       },
       signOut,
       changeServer: () => setStatus('needsServer'),
+      language,
+      setLanguage: async (lang) => {
+        setLanguageState(lang)
+        applyLanguage(user, lang)
+        await saveLanguage(lang)
+      },
     }),
-    [server, signOut, status, user],
+    [language, server, signOut, status, user],
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>

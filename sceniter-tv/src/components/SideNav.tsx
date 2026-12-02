@@ -57,6 +57,9 @@ export const SideNav = forwardRef<SideNavHandle, SideNavProps>(
     )
 
     const shortOpacity = labels.interpolate({ inputRange: [0, 1], outputRange: [1, 0] })
+    // Rozbalené menu: krátký popisek pod ikonou zmizí, ale místo drží dál –
+    // ikona sjede o polovinu jeho výšky, aby byla na ose s dlouhým popiskem.
+    const iconShift = labels.interpolate({ inputRange: [0, 1], outputRange: [0, (SHORT_GAP + SHORT_LINE) / 2] })
     const destination = refs.current.get(current)
 
     const list: ReactNode = items.map(({ key, icon: Icon, label }) => {
@@ -77,7 +80,9 @@ export const SideNav = forwardRef<SideNavHandle, SideNavProps>(
             return (
               <View style={[styles.item, focused && styles.itemFocused]}>
                 <View style={styles.iconCol}>
-                  <Icon size={px(36)} color={fg} strokeWidth={active ? 2.4 : 2} />
+                  <Animated.View style={{ transform: [{ translateY: iconShift }] }}>
+                    <Icon size={px(36)} color={fg} strokeWidth={active ? 2.4 : 2} />
+                  </Animated.View>
                   <Animated.Text numberOfLines={1} style={[styles.short, { color: fg, opacity: shortOpacity }]}>
                     {label}
                   </Animated.Text>
@@ -125,6 +130,9 @@ export const SideNav = forwardRef<SideNavHandle, SideNavProps>(
   },
 )
 
+const SHORT_GAP = px(6)
+const SHORT_LINE = px(24)
+
 const styles = StyleSheet.create({
   nav: { position: 'absolute', left: 0, top: 0, bottom: 0, zIndex: 10, paddingVertical: px(48), paddingHorizontal: PAD_X, overflow: 'hidden' },
   logo: { height: px(72), width: ICON_COL, alignItems: 'center', justifyContent: 'center', marginBottom: px(24) },
@@ -133,7 +141,7 @@ const styles = StyleSheet.create({
   scroll: { gap: px(8), paddingVertical: px(12) },
   item: { flexDirection: 'row', alignItems: 'center', height: px(100), borderRadius: radius.button },
   itemFocused: { backgroundColor: colors.focus },
-  iconCol: { width: ICON_COL, alignItems: 'center', justifyContent: 'center', gap: px(6) },
-  short: { fontFamily: fonts.bodyMedium, fontSize: px(19), lineHeight: px(24), maxWidth: ICON_COL - px(12), textAlign: 'center' },
+  iconCol: { width: ICON_COL, alignItems: 'center', justifyContent: 'center', gap: SHORT_GAP },
+  short: { fontFamily: fonts.bodyMedium, fontSize: px(19), lineHeight: SHORT_LINE, maxWidth: ICON_COL - px(12), textAlign: 'center' },
   label: { fontFamily: fonts.bodyMedium, fontSize: px(30), width: NAV_EXPANDED - NAV_COLLAPSED - px(10) },
 })

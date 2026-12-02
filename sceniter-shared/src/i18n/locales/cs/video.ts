@@ -456,6 +456,10 @@ export default {
       expired: 'Platnost kódu vypršela.',
       newCode: 'Nový kód',
       changeServer: 'Změnit server',
+      pairWithCode: 'Přihlásit kódem z jiného zařízení',
+      usePassword: 'Přihlásit heslem',
+      showPassword: 'Zobrazit heslo',
+      serverTooOld: 'Server běží na starší verzi, která přihlášení z telefonu nepodporuje. Přihlaste se kódem.',
     },
     settings: {
       title: 'Nastavení',
@@ -474,6 +478,8 @@ export default {
       about: 'O aplikaci',
       version: 'Verze {{version}}',
       appearance: 'Vzhled',
+      language: 'Jazyk',
+      languageAccount: 'Podle účtu ({{name}})',
       themeReload: 'Načítám aplikaci s novým tématem… Pokud se nic nestane, projeví se po dalším spuštění.',
     },
     nav: {

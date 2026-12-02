@@ -19,11 +19,13 @@ import {
 } from 'sceniter-shared'
 import { usePrefetchPlayback, useSeason, useShow, useSimilar } from '@/api/queries'
 import { Button } from '@/components/Button'
-import { PersonCard, PosterCard, WideCard } from '@/components/Cards'
+import { PERSON_W, PersonCard, PosterCard, WideCard } from '@/components/Cards'
 import { DetailLayout } from '@/components/DetailLayout'
 import { Row } from '@/components/Row'
 import { ErrorView, Loading } from '@/components/States'
 import { T } from '@/components/T'
+import { isHandheld, isTV } from '@/lib/device'
+import { Episodes } from '@/phone/Episodes'
 import { openPerson, openShow, play } from '@/lib/nav'
 import { useCachedTitle } from '@/lib/summaryCache'
 import { backdropImage, episodeShort, metaLine, posterImage, wideImage } from '@/lib/titles'
@@ -90,6 +92,12 @@ export default function ShowScreen() {
 
   const episodes = useSeason(id, season)
 
+  // Telefon: další díl předem, ne až při fokusu na Přehrát (viz detail filmu).
+  const nextMedia = s?.up_next?.media_id
+  useEffect(() => {
+    if (isHandheld) prefetchPlayback(nextMedia)
+  }, [nextMedia, prefetchPlayback])
+
   if (!s) {
     if (show.isError || !cached) return show.isError ? <ErrorView onRetry={() => void show.refetch()} /> : <Loading />
     // Než dojde detail: pozadí a název ze seznamu, ze kterého se přišlo.
@@ -133,80 +141,96 @@ export default function ShowScreen() {
         ) : null
       }
     >
-      {s.seasons.length > 1 ? (
-        <TVFocusGuideView autoFocus style={styles.seasons}>
-          <FlatList
-            horizontal
-            data={s.seasons}
-            keyExtractor={(x) => x.id}
-            showsHorizontalScrollIndicator={false}
-            contentContainerStyle={styles.seasonsContent}
-            renderItem={({ item }) => (
-              <Button
-                label={seasonName(item)}
-                selected={item.number === season}
-                onFocus={() => pickSeason(item.number)}
-                onPress={() => pickSeason(item.number, true)}
+      {isTV ? (
+        <>
+          {s.seasons.length > 1 ? (
+            <TVFocusGuideView autoFocus style={styles.seasons}>
+              <FlatList
+                horizontal
+                data={s.seasons}
+                keyExtractor={(x) => x.id}
+                showsHorizontalScrollIndicator={false}
+                contentContainerStyle={styles.seasonsContent}
+                renderItem={({ item }) => (
+                  <Button
+                    label={seasonName(item)}
+                    selected={item.number === season}
+                    onFocus={() => pickSeason(item.number)}
+                    onPress={() => pickSeason(item.number, true)}
+                  />
+                )}
               />
-            )}
-          />
-        </TVFocusGuideView>
-      ) : null}
+            </TVFocusGuideView>
+          ) : null}
 
-      <View style={[styles.episodes, { opacity: episodes.isPlaceholderData ? 0.6 : 1 }]}>
-        {currentSeason ? (
-          <T variant="section" style={styles.episodesTitle}>
-            {`${seasonName(currentSeason)}  ·  ${t('video.shows.episodes', { count: currentSeason.episode_count })}`}
-          </T>
-        ) : null}
-        {episodes.data ? (
-          // Obyčejné řádky ve ScrollView detailu – seriál o stovce dílů se
-          // posouvá svisle a šipky nahoru/dolů jdou po řádcích.
-          <TVFocusGuideView autoFocus key={episodes.data.number}>
-            {chunk(episodes.data.episodes, EP_COLUMNS).map((row, r) => (
-              <View key={r} style={styles.epRow}>
-                {row.map((e, c) => {
-                  const i = r * EP_COLUMNS + c
-                  const preferred = focusEpisode ? e.id === focusEpisode : !next?.media_id && i === Math.max(0, upNextIndex)
-                  return (
-                    <View key={e.id} style={{ width: EP_W }}>
-                      <WideCard
-                        width={EP_W}
-                        title={e.title || t('video.detail.episode', { number: e.number })}
-                        subtitle={[episodeCode(e.season, e.number), e.duration_sec ? formatDuration(e.duration_sec) : null, e.progress?.completed ? t('video.detail.watched') : null]
-                          .filter(Boolean)
-                          .join(' · ')}
-                        image={wideImage(e.still_path, e.created_at) ?? wideImage(s.backdrop_path, s.updated_at)}
-                        progress={e.progress?.completed ? 0 : progressRatio(e.progress, e.duration_sec)}
-                        hasTVPreferredFocus={preferred}
-                        onFocus={() => {
-                          if (focusEpisode && e.id === focusEpisode) setFocusEpisode(undefined)
-                          prefetchPlayback(e.media_id)
-                        }}
-                        onPress={() => playEpisode(s, e)}
-                      />
-                      {e.overview ? (
-                        <T variant="small" faint numberOfLines={2} style={styles.epOverview}>
-                          {e.overview}
-                        </T>
-                      ) : null}
-                    </View>
-                  )
-                })}
+          <View style={[styles.episodes, { opacity: episodes.isPlaceholderData ? 0.6 : 1 }]}>
+            {currentSeason ? (
+              <T variant="section" style={styles.episodesTitle}>
+                {`${seasonName(currentSeason)}  ·  ${t('video.shows.episodes', { count: currentSeason.episode_count })}`}
+              </T>
+            ) : null}
+            {episodes.data ? (
+              // Obyčejné řádky ve ScrollView detailu – seriál o stovce dílů se
+              // posouvá svisle a šipky nahoru/dolů jdou po řádcích.
+              <TVFocusGuideView autoFocus key={episodes.data.number}>
+                {chunk(episodes.data.episodes, EP_COLUMNS).map((row, r) => (
+                  <View key={r} style={styles.epRow}>
+                    {row.map((e, c) => {
+                      const i = r * EP_COLUMNS + c
+                      const preferred = focusEpisode ? e.id === focusEpisode : !next?.media_id && i === Math.max(0, upNextIndex)
+                      return (
+                        <View key={e.id} style={{ width: EP_W }}>
+                          <WideCard
+                            width={EP_W}
+                            title={e.title || t('video.detail.episode', { number: e.number })}
+                            subtitle={[episodeCode(e.season, e.number), e.duration_sec ? formatDuration(e.duration_sec) : null, e.progress?.completed ? t('video.detail.watched') : null]
+                              .filter(Boolean)
+                              .join(' · ')}
+                            image={wideImage(e.still_path, e.created_at) ?? wideImage(s.backdrop_path, s.updated_at)}
+                            progress={e.progress?.completed ? 0 : progressRatio(e.progress, e.duration_sec)}
+                            hasTVPreferredFocus={preferred}
+                            onFocus={() => {
+                              if (focusEpisode && e.id === focusEpisode) setFocusEpisode(undefined)
+                              prefetchPlayback(e.media_id)
+                            }}
+                            onPress={() => playEpisode(s, e)}
+                          />
+                          {e.overview ? (
+                            <T variant="small" faint numberOfLines={2} style={styles.epOverview}>
+                              {e.overview}
+                            </T>
+                          ) : null}
+                        </View>
+                      )
+                    })}
+                  </View>
+                ))}
+              </TVFocusGuideView>
+            ) : (
+              <View style={{ minHeight: px(400) }}>
+                <Loading />
               </View>
-            ))}
-          </TVFocusGuideView>
-        ) : (
-          <View style={{ minHeight: px(400) }}>
-            <Loading />
+            )}
           </View>
-        )}
-      </View>
+        </>
+      ) : (
+        <Episodes
+          seasons={s.seasons}
+          season={season}
+          seasonName={seasonName}
+          onSeason={(n) => pickSeason(n, true)}
+          episodes={episodes.data?.episodes}
+          fallbackImage={wideImage(s.backdrop_path, s.updated_at)}
+          upNextId={next?.id}
+          stale={episodes.isPlaceholderData}
+          onPlay={(e) => playEpisode(s, e)}
+        />
+      )}
 
       <Row<Credit>
         title={t('video.detail.castSection')}
         items={cast}
-        itemWidth={px(200)}
+        itemWidth={PERSON_W}
         keyOf={(c) => c.person_id + c.role}
         render={(c) => (
           <PersonCard

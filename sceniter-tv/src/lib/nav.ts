@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react'
 import { router } from 'expo-router'
 
 export interface PlayParams {
@@ -62,3 +63,22 @@ export function setSectionBack(fn: (() => boolean) | null) {
   sectionBack = fn
 }
 export const handleSectionBack = () => sectionBack?.() ?? false
+
+/**
+ * Zpět na televizi nejdřív vrací na první položku stránky úplně nahoře, až
+ * odtud do menu. Stránka (Domů, knihovna) si sem zaregistruje přesun:
+ * true = fokus se přesunul nahoru, false = už tam byl (pak přijde menu).
+ */
+let sectionTop: (() => boolean) | null = null
+export const goSectionTop = () => sectionTop?.() ?? false
+export function useSectionTop(fn: () => boolean) {
+  const latest = useRef(fn)
+  latest.current = fn
+  useEffect(() => {
+    const handler = () => latest.current()
+    sectionTop = handler
+    return () => {
+      if (sectionTop === handler) sectionTop = null
+    }
+  }, [])
+}

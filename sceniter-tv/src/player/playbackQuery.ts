@@ -1,6 +1,12 @@
 import { Platform } from 'react-native'
 import { getPlayback, type PlaybackMode } from 'sceniter-shared'
 
+/**
+ * Profil klienta pro rozhodnutí o přehrávání. Platí i pro telefony: iPhone
+ * má stejný AVPlayer jako Apple TV, telefon s Androidem stejný ExoPlayer jako
+ * Google TV. Vlastní jméno by starší server neznal a dal by profil „web“
+ * (bez HEVC a MKV), tedy zbytečný převod.
+ */
 export const PROFILE = Platform.OS === 'ios' ? 'tvos' : 'androidtv'
 
 /**

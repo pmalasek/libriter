@@ -1,6 +1,6 @@
 import * as Crypto from 'expo-crypto'
 import * as SecureStore from 'expo-secure-store'
-import { parseSession, serializeSession, type Session } from 'sceniter-shared'
+import { isUILanguage, parseSession, serializeSession, type Session, type UILanguage } from 'sceniter-shared'
 import { isSort, isSortDir, type Sort, type SortDir } from './sort'
 
 // Token je klíč k celé knihovně, proto SecureStore (Keychain / Keystore).
@@ -12,6 +12,7 @@ const KEYS = {
   device: 'sceniter.device',
   prefs: 'sceniter.prefs',
   servers: 'sceniter.servers',
+  language: 'sceniter.language',
 }
 
 async function get(key: string): Promise<string | null> {
@@ -36,6 +37,13 @@ export async function loadSession(): Promise<Session | null> {
 }
 
 export const saveSession = (s: Session | null) => set(KEYS.session, s ? serializeSession(s) : null)
+
+/** Jazyk rozhraní zvolený v tomto zařízení; null = podle účtu. */
+export async function loadLanguage(): Promise<UILanguage | null> {
+  const v = await get(KEYS.language)
+  return isUILanguage(v) ? v : null
+}
+export const saveLanguage = (lang: UILanguage | null) => set(KEYS.language, lang)
 
 export const loadServer = () => get(KEYS.server)
 export const saveServer = async (url: string) => {

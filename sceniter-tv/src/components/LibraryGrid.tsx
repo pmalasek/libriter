@@ -6,9 +6,11 @@ import { useTranslation } from 'react-i18next'
 import { ArrowDownNarrowWideIcon, ArrowUpDownIcon, ArrowUpNarrowWideIcon, SearchIcon, TagIcon } from 'lucide-react-native'
 import type { Library, MovieSummary, ShowSummary, TitleKind } from 'sceniter-shared'
 import { useDebouncedPrefetch, useGenres, useTitles } from '@/api/queries'
+import { isTV } from '@/lib/device'
 import { createFocusStore, useSettled } from '@/lib/focusStore'
+import { LibraryPhone } from '@/phone/LibraryPhone'
 import { forgetIndex, recallIndex, rememberIndex } from '@/lib/gridMemory'
-import { openMovie, openSearch, openShow } from '@/lib/nav'
+import { openMovie, openSearch, openShow, useSectionTop } from '@/lib/nav'
 import { useLibrarySort } from '@/lib/prefs'
 import { SORT_LABEL, type Sort } from '@/lib/sort'
 import { backdropImage, posterImage } from '@/lib/titles'
@@ -87,6 +89,10 @@ function LibraryBackdrop({ store }: { store: ReturnType<typeof createFocusStore<
  * Žánr platí jen do odchodu z knihovny, řazení se pamatuje.
  */
 export function LibraryGrid({ library }: { library: Library }) {
+  return isTV ? <LibraryGridTV library={library} /> : <LibraryPhone library={library} />
+}
+
+function LibraryGridTV({ library }: { library: Library }) {
   const { t } = useTranslation()
   const kind = library.kind
   const { sort, dir, setSort, setDir } = useLibrarySort(library.id)
@@ -106,8 +112,20 @@ export function LibraryGrid({ library }: { library: Library }) {
   // Po zavření výběru se fokus vrátí na tlačítko, které ho otevřelo (klíč ho přemontuje).
   const [back, setBack] = useState<{ to: Picker; n: number }>({ to: 'sort', n: 0 })
 
+  // Zaměřená karta; -1 = fokus v hlavičce (nahoře) nebo ještě nikde.
+  const focusedIndex = useRef(-1)
+  // Zpět hluboko v mřížce: odrolovat nahoru a zaměřit první kartu.
+  useSectionTop(() => {
+    if (focusedIndex.current <= 0) return false
+    focusedIndex.current = 0
+    listRef.current?.scrollToOffset({ offset: 0, animated: false })
+    setPreferred(0)
+    return true
+  })
+
   const onFocusItem = useCallback(
     (index: number, item: GridItem) => {
+      focusedIndex.current = index
       rememberIndex(library.id, index)
       setPreferred((p) => (p === -1 ? p : -1))
       focusStore.set(item)
@@ -164,7 +182,7 @@ export function LibraryGrid({ library }: { library: Library }) {
     <View style={styles.root}>
       <LibraryBackdrop store={focusStore} />
       <Glow />
-      <View style={styles.header}>
+      <View style={styles.header} onFocus={() => (focusedIndex.current = -1)}>
         <View style={styles.heading}>
           <T variant="title" numberOfLines={1} style={styles.name}>
             {library.name}

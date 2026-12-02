@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { ActivityIndicator } from 'react-native'
 import { useLocalSearchParams } from 'expo-router'
 import { useTranslation } from 'react-i18next'
@@ -5,10 +6,11 @@ import { PlayIcon, RotateCcwIcon } from 'lucide-react-native'
 import { canResume, creditsWithRole, formatClock, profileUrl, type Credit, type Movie } from 'sceniter-shared'
 import { usePrefetchPlayback, useMovie, useSimilar } from '@/api/queries'
 import { Button } from '@/components/Button'
-import { PersonCard, PosterCard } from '@/components/Cards'
+import { PERSON_W, PersonCard, PosterCard } from '@/components/Cards'
 import { DetailLayout } from '@/components/DetailLayout'
 import { Row } from '@/components/Row'
 import { ErrorView, Loading } from '@/components/States'
+import { isHandheld } from '@/lib/device'
 import { openMovie, openPerson, play } from '@/lib/nav'
 import { useCachedTitle } from '@/lib/summaryCache'
 import { backdropImage, metaLine, posterImage } from '@/lib/titles'
@@ -33,6 +35,11 @@ export default function MovieScreen() {
   const prefetchPlayback = usePrefetchPlayback()
 
   const m = movie.data
+  // Telefon nemá fokus na Přehrát, podle kterého TV rozhodnutí o přehrávání
+  // načítá předem – na telefonu hned s detailem (server jen vybere režim).
+  useEffect(() => {
+    if (isHandheld) prefetchPlayback(m?.media_id)
+  }, [m?.media_id, prefetchPlayback])
   // Než dojde detail, stačí na pozadí a název to, co známe ze seznamu.
   const head = m ?? cached
   if (!head) return movie.isError ? <ErrorView onRetry={() => void movie.refetch()} /> : <Loading />
@@ -75,7 +82,7 @@ export default function MovieScreen() {
       <Row<Credit>
         title={t('video.detail.castSection')}
         items={cast}
-        itemWidth={px(200)}
+        itemWidth={PERSON_W}
         keyOf={(c) => c.person_id + c.role}
         render={(c) => (
           <PersonCard

@@ -1,9 +1,12 @@
-import { memo } from 'react'
-import { StyleSheet, Text, View } from 'react-native'
+import { createContext, memo, useContext } from 'react'
+import { Pressable, StyleSheet, Text, View } from 'react-native'
 import { Image } from 'expo-image'
 import { LinearGradient } from 'expo-linear-gradient'
+import { UserRoundIcon } from 'lucide-react-native'
 import { placeholderGradient, placeholderInitial } from 'sceniter-shared'
-import { card, colors, fonts, px, radius } from '@/theme'
+import { isTV } from '@/lib/device'
+import { Muted, Progress, Title } from '@/phone/ui'
+import { card, colors, fonts, ph, pr, px, radius } from '@/theme'
 
 /** Přesah měděného hala kolem zaměřené karty. */
 const HALO = px(10)
@@ -18,6 +21,8 @@ interface CardProps {
   progress?: number
   onPress: () => void
   onFocus?: () => void
+  /** Prst na kartě – telefon tu přednačítá, co TV při zaměření. */
+  onPressIn?: () => void
   hasTVPreferredFocus?: boolean
 }
 
@@ -50,15 +55,67 @@ function Placeholder({ title, wide }: { title: string; wide?: boolean }) {
   )
 }
 
-/** Plakát 2:3 – mřížky a řady filmů a seriálů. */
-export const PosterCard = memo(function PosterCard({ title, subtitle, image, progress, onPress, onFocus, hasTVPreferredFocus }: CardProps) {
+/**
+ * Telefon (jako BookCard v Libriteru): obrázek se zaoblením a jemnou hranou,
+ * pod ním název písmem nadpisů a tlumený řádek; stisk jen ztlumí.
+ */
+/**
+ * Šířka buňky mřížky telefonu (Row na výšku): karta se roztáhne na buňku
+ * místo své pevné šířky z police.
+ */
+export const CardWidth = createContext<number | undefined>(undefined)
+
+function PhoneCard({
+  title,
+  subtitle,
+  image,
+  progress,
+  onPress,
+  onPressIn,
+  width: fixed,
+  ratio,
+  wide,
+}: CardProps & { width: number; ratio: number; wide?: boolean }) {
+  const width = useContext(CardWidth) ?? fixed
   return (
-    <Focusable onPress={onPress} onFocus={onFocus} hasTVPreferredFocus={hasTVPreferredFocus} style={{ width: card.posterW }}>
+    <Pressable
+      onPress={onPress}
+      onPressIn={onPressIn}
+      accessibilityRole="button"
+      accessibilityLabel={title}
+      style={({ pressed }) => [{ width }, pressed && { opacity: 0.7 }]}
+    >
+      <View style={[phone.frame, { width, height: Math.round(width * ratio) }]}>
+        {image ? (
+          <Image source={image} style={StyleSheet.absoluteFill} contentFit="cover" transition={150} cachePolicy="memory-disk" recyclingKey={image} />
+        ) : (
+          <Placeholder title={title} wide={wide} />
+        )}
+        {progress ? <Progress ratio={progress} style={phone.progress} /> : null}
+      </View>
+      <View style={phone.caption}>
+        <Title numberOfLines={wide ? 1 : 2}>{title}</Title>
+        {subtitle ? (
+          <Muted size={12} numberOfLines={1}>
+            {subtitle}
+          </Muted>
+        ) : null}
+      </View>
+    </Pressable>
+  )
+}
+
+/** Plakát 2:3 – mřížky a řady filmů a seriálů. `width` pro mřížku telefonu, která dělí šířku displeje. */
+export const PosterCard = memo(function PosterCard({ title, subtitle, image, progress, onPress, onFocus, onPressIn, hasTVPreferredFocus, width = card.posterW }: CardProps & { width?: number }) {
+  if (!isTV) return <PhoneCard {...{ title, subtitle, image, progress, onPress, onPressIn, width }} ratio={1.5} />
+  const size = width === card.posterW ? undefined : { width, height: Math.round(width * 1.5) }
+  return (
+    <Focusable onPress={onPress} onFocus={onFocus} onPressIn={onPressIn} hasTVPreferredFocus={hasTVPreferredFocus} style={{ width }}>
       {(focused) => (
         <>
           <View>
             {focused ? <View style={[styles.halo, { borderRadius: radius.card + HALO }]} /> : null}
-            <View style={[styles.poster, focused && styles.focused]}>
+            <View style={[styles.poster, size, focused && styles.focused]}>
               {image ? (
                 <Image source={image} style={StyleSheet.absoluteFill} contentFit="cover" transition={180} cachePolicy="memory-disk" recyclingKey={image} />
               ) : (
@@ -84,10 +141,11 @@ export const PosterCard = memo(function PosterCard({ title, subtitle, image, pro
 })
 
 /** Široká karta 16:9 – pokračovat ve sledování, díly seriálu. `width` jen pro mřížku dílů. */
-export const WideCard = memo(function WideCard({ title, subtitle, image, progress, onPress, onFocus, hasTVPreferredFocus, width = card.wideW }: CardProps & { width?: number }) {
+export const WideCard = memo(function WideCard({ title, subtitle, image, progress, onPress, onFocus, onPressIn, hasTVPreferredFocus, width = card.wideW }: CardProps & { width?: number }) {
+  if (!isTV) return <PhoneCard {...{ title, subtitle, image, progress, onPress, onPressIn, width }} ratio={9 / 16} wide />
   const size = width === card.wideW ? undefined : { width, height: Math.round((width * 9) / 16) }
   return (
-    <Focusable onPress={onPress} onFocus={onFocus} hasTVPreferredFocus={hasTVPreferredFocus} style={{ width }}>
+    <Focusable onPress={onPress} onFocus={onFocus} onPressIn={onPressIn} hasTVPreferredFocus={hasTVPreferredFocus} style={{ width }}>
       {(focused) => (
         <View>
           {focused ? <View style={[styles.halo, { borderRadius: radius.card + HALO }]} /> : null}
@@ -116,8 +174,38 @@ export const WideCard = memo(function WideCard({ title, subtitle, image, progres
   )
 })
 
+/** Šířka karty osoby – řady obsazení (zaskakování). */
+export const PERSON_W = isTV ? px(200) : 84
+
 /** Kulatá fotka osoby – obsazení v detailu. */
-export const PersonCard = memo(function PersonCard({ title, subtitle, image, onPress }: CardProps) {
+export const PersonCard = memo(function PersonCard(props: CardProps) {
+  return isTV ? <PersonCardTV {...props} /> : <PersonCardPhone {...props} />
+})
+
+function PersonCardPhone({ title, subtitle, image, onPress }: CardProps) {
+  const width = useContext(CardWidth) ?? PERSON_W
+  return (
+      <Pressable onPress={onPress} accessibilityRole="button" accessibilityLabel={title} style={({ pressed }) => [phone.person, { width }, pressed && { opacity: 0.7 }]}>
+        <View style={[phone.avatar, { width: Math.min(AVATAR, width - 4), height: Math.min(AVATAR, width - 4) }]}>
+          {image ? (
+            <Image source={image} style={StyleSheet.absoluteFill} contentFit="cover" transition={150} cachePolicy="memory-disk" />
+          ) : (
+            <UserRoundIcon size={30} color={ph.mutedForeground} strokeWidth={1.5} />
+          )}
+        </View>
+        <Title size={13} numberOfLines={1} style={{ marginTop: 8, textAlign: 'center' }}>
+          {title}
+        </Title>
+        {subtitle ? (
+          <Muted size={11} numberOfLines={1} style={{ textAlign: 'center' }}>
+            {subtitle}
+          </Muted>
+        ) : null}
+      </Pressable>
+  )
+}
+
+function PersonCardTV({ title, subtitle, image, onPress }: CardProps) {
   const size = px(170)
   return (
     <Focusable onPress={onPress} style={{ width: px(200), alignItems: 'center' }}>
@@ -147,7 +235,7 @@ export const PersonCard = memo(function PersonCard({ title, subtitle, image, onP
       )}
     </Focusable>
   )
-})
+}
 
 const styles = StyleSheet.create({
   poster: {
@@ -204,4 +292,30 @@ const styles = StyleSheet.create({
   cardProgress: { position: 'absolute', left: px(14), right: px(14), bottom: px(14) },
   wideShade: { position: 'absolute', left: 0, right: 0, bottom: 0, height: '65%' },
   wideText: { position: 'absolute', left: px(22), right: px(22), bottom: px(18) },
+})
+
+const AVATAR = 72
+
+const phone = StyleSheet.create({
+  frame: {
+    borderRadius: pr.lg,
+    overflow: 'hidden',
+    backgroundColor: ph.muted,
+    borderWidth: StyleSheet.hairlineWidth,
+    borderColor: ph.glassEdge,
+  },
+  progress: { position: 'absolute', left: 8, right: 8, bottom: 8 },
+  caption: { marginTop: 8, gap: 2 },
+  person: { alignItems: 'center' },
+  avatar: {
+    width: AVATAR,
+    height: AVATAR,
+    borderRadius: AVATAR / 2,
+    overflow: 'hidden',
+    backgroundColor: ph.muted,
+    alignItems: 'center',
+    justifyContent: 'center',
+    borderWidth: 2,
+    borderColor: ph.background,
+  },
 })

@@ -440,6 +440,10 @@ export default {
       expired: 'Der Code ist abgelaufen.',
       newCode: 'Neuer Code',
       changeServer: 'Server ändern',
+      pairWithCode: 'Mit Code von einem anderen Gerät anmelden',
+      usePassword: 'Mit Passwort anmelden',
+      showPassword: 'Passwort anzeigen',
+      serverTooOld: 'Der Server läuft mit einer älteren Version, die die Anmeldung vom Telefon nicht unterstützt. Melden Sie sich mit einem Code an.',
     },
     settings: {
       title: 'Einstellungen',
@@ -458,6 +462,8 @@ export default {
       about: 'Über die App',
       version: 'Version {{version}}',
       appearance: 'Darstellung',
+      language: 'Sprache',
+      languageAccount: 'Wie im Konto ({{name}})',
       themeReload: 'Die App wird mit dem neuen Design neu geladen … Falls nicht, gilt es beim nächsten Start.',
     },
     nav: {

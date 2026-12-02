@@ -2,14 +2,16 @@ import { useState, type ReactNode } from 'react'
 import { ScrollView, StyleSheet, View } from 'react-native'
 import Constants from 'expo-constants'
 import { reloadAppAsync } from 'expo'
-import { COLOR_SCHEMES, colorSchemeLabel, type ColorScheme } from 'sceniter-shared'
+import { COLOR_SCHEMES, UI_LANGUAGES, UI_LANGUAGE_NAMES, colorSchemeLabel, type ColorScheme } from 'sceniter-shared'
 import { useTranslation } from 'react-i18next'
 import { LogOutIcon, ServerIcon } from 'lucide-react-native'
-import { useAuth } from '@/auth/AuthProvider'
+import { accountLanguage, useAuth } from '@/auth/AuthProvider'
 import { Button } from '@/components/Button'
 import { InsecureNotice } from '@/components/InsecureNotice'
 import { T } from '@/components/T'
+import { isTV } from '@/lib/device'
 import { usePrefs } from '@/lib/prefs'
+import { SettingsPhone } from '@/phone/SettingsPhone'
 import { isInsecure } from '@/lib/serverUrl'
 import type { SubtitleMode, SubtitleSize } from '@/lib/storage'
 import { saveTheme } from '@/lib/theme'
@@ -26,9 +28,14 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
+/** Nastavení: na telefonu vlastní rozložení (src/phone/SettingsPhone.tsx). */
 export default function SettingsScreen() {
+  return isTV ? <SettingsTV /> : <SettingsPhone />
+}
+
+function SettingsTV() {
   const { t } = useTranslation()
-  const { user, server, signOut, changeServer } = useAuth()
+  const { user, server, signOut, changeServer, language, setLanguage } = useAuth()
   const { prefs, update } = usePrefs()
   const [reloading, setReloading] = useState(false)
 
@@ -76,6 +83,21 @@ export default function SettingsScreen() {
         <View style={styles.options}>
           {sizes.map((s) => (
             <Button key={s.key} label={s.label} selected={prefs.subtitleSize === s.key} onPress={() => update({ subtitleSize: s.key })} />
+          ))}
+        </View>
+      </Section>
+
+      {/* Jazyk se mění hned – texty se překreslí bez nového načtení. Názvy
+          jazyků v nich samotných, ať je najde i ten, kdo omylem zvolil cizí. */}
+      <Section title={t('video.tv.settings.language')}>
+        <View style={styles.options}>
+          <Button
+            label={t('video.tv.settings.languageAccount', { name: UI_LANGUAGE_NAMES[accountLanguage(user)] })}
+            selected={language === null}
+            onPress={() => void setLanguage(null)}
+          />
+          {UI_LANGUAGES.map((lang) => (
+            <Button key={lang} label={UI_LANGUAGE_NAMES[lang]} selected={language === lang} onPress={() => void setLanguage(lang)} />
           ))}
         </View>
       </Section>

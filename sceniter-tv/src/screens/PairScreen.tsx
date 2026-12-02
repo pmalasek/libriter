@@ -4,15 +4,17 @@ import { LinearGradient } from 'expo-linear-gradient'
 import * as Device from 'expo-device'
 import QRCode from 'react-native-qrcode-svg'
 import { useTranslation } from 'react-i18next'
-import { ArrowRightIcon, RefreshCwIcon, ServerIcon, ShieldAlertIcon } from 'lucide-react-native'
+import { ArrowRightIcon, KeyRoundIcon, RefreshCwIcon, ServerIcon, ShieldAlertIcon } from 'lucide-react-native'
 import { apiFetch, ApiError, type DeviceStart, type DeviceTokenResponse } from 'sceniter-shared'
 import { useAuth } from '@/auth/AuthProvider'
 import { Button } from '@/components/Button'
 import { InsecureNotice } from '@/components/InsecureNotice'
 import { T } from '@/components/T'
+import { isTV } from '@/lib/device'
+import { PairPhone } from '@/phone/PairPhone'
 import { useDownFromInput } from '@/lib/inputEscape'
 import type { TVView } from '@/lib/tv'
-import { displayServer, hasServerScheme, isInsecure, isLocalHost, serverCandidates } from '@/lib/serverUrl'
+import { displayServer, hasServerScheme, isInsecure, isLocalHost, isServer, serverCandidates } from '@/lib/serverUrl'
 import { loadRecentServers } from '@/lib/storage'
 import { colors, fonts, px, radius, safe } from '@/theme'
 
@@ -27,21 +29,6 @@ function Glow() {
       style={StyleSheet.absoluteFill}
     />
   )
-}
-
-/** Odpovídá na adrese server Libriter/Sceniter? (veřejné nastavení přihlášení) */
-async function isServer(url: string): Promise<boolean> {
-  const abort = new AbortController()
-  const timer = setTimeout(() => abort.abort(), 6000)
-  try {
-    const res = await fetch(`${url}/api/v1/auth/config`, { signal: abort.signal })
-    const body: unknown = await res.json()
-    return res.ok && !!body && typeof body === 'object' && 'registration_enabled' in body
-  } catch {
-    return false
-  } finally {
-    clearTimeout(timer)
-  }
 }
 
 /**
@@ -134,15 +121,17 @@ function ServerStep() {
       />
       {isInsecure(value) ? <InsecureNotice style={{ marginTop: px(20) }} /> : null}
       {error ? <T style={styles.error}>{error}</T> : null}
-      <Button
-        ref={connectRef}
-        primary={recent.length === 0}
-        icon={ArrowRightIcon}
-        label={busy ? t('video.tv.pair.connecting') : t('video.tv.pair.connect')}
-        disabled={busy}
-        onPress={() => void connect(value)}
-        style={{ marginTop: px(40) }}
-      />
+      {/* Na telefonu přes celou šířku – obal, protože Pressable v centrovaném sloupci se jinak nenatáhne. */}
+      <View style={isTV ? { marginTop: px(40) } : styles.connectPhone}>
+        <Button
+          ref={connectRef}
+          primary={recent.length === 0}
+          icon={ArrowRightIcon}
+          label={busy ? t('video.tv.pair.connecting') : t('video.tv.pair.connect')}
+          disabled={busy}
+          onPress={() => void connect(value)}
+        />
+      </View>
     </View>
   )
 }
@@ -157,7 +146,7 @@ function formatLeft(sec: number): string {
  * Krok 2: párovací kód. Televize ukáže kód a QR s odkazem na /link, uživatel
  * ho potvrdí přihlášený na webu a televize si mezitím opakovaně říká o token.
  */
-function CodeStep() {
+function CodeStep({ onPassword }: { onPassword?: () => void }) {
   const { t } = useTranslation()
   const { server, signIn, changeServer } = useAuth()
   const [start, setStart] = useState<DeviceStart | null>(null)
@@ -275,25 +264,39 @@ function CodeStep() {
           {expired || error ? (
             <Button primary icon={RefreshCwIcon} label={t('video.tv.pair.newCode')} onPress={restart} hasTVPreferredFocus />
           ) : null}
+          {onPassword ? <Button icon={KeyRoundIcon} label={t('video.tv.pair.usePassword')} onPress={onPassword} /> : null}
           <Button icon={ServerIcon} label={t('video.tv.pair.changeServer')} onPress={changeServer} hasTVPreferredFocus={!expired && !error} />
         </View>
       </View>
-      <View style={styles.qrCol}>
-        <View style={styles.qr}>{link && !expired ? <QRCode value={link} size={px(380)} backgroundColor="#FFFFFF" color="#0B0B0F" /> : null}</View>
-        <T dim style={{ marginTop: px(28), textAlign: 'center' }}>
-          {t('video.tv.pair.scan')}
-        </T>
-      </View>
+      {/* QR kód si telefon sám nenaskenuje. */}
+      {isTV ? (
+        <View style={styles.qrCol}>
+          <View style={styles.qr}>{link && !expired ? <QRCode value={link} size={px(380)} backgroundColor="#FFFFFF" color="#0B0B0F" /> : null}</View>
+          <T dim style={{ marginTop: px(28), textAlign: 'center' }}>
+            {t('video.tv.pair.scan')}
+          </T>
+        </View>
+      ) : null}
     </View>
   )
 }
 
+/**
+ * Přihlášení: televize páruje kódem, telefon se přihlásí heslem
+ * (src/phone/PairPhone.tsx) a kód má jen jako záložní cestu.
+ */
 export function PairScreen() {
   const { status } = useAuth()
+  const [code, setCode] = useState(false)
+  // Nový server vrátí telefon k heslu.
+  useEffect(() => {
+    if (status === 'needsServer') setCode(false)
+  }, [status])
+  if (!isTV && !code) return <PairPhone onCode={() => setCode(true)} />
   return (
     <View style={styles.root}>
       <Glow />
-      {status === 'needsServer' ? <ServerStep /> : <CodeStep />}
+      {status === 'needsServer' ? <ServerStep /> : <CodeStep onPassword={isTV ? undefined : () => setCode(false)} />}
     </View>
   )
 }
@@ -307,7 +310,8 @@ const styles = StyleSheet.create({
   recentLabel: { marginBottom: px(4) },
   input: {
     marginTop: px(56),
-    width: px(1000),
+    // Telefon: přes šířku obsahu (pevných 1000 px z TV návrhu by přeteklo).
+    ...(isTV ? { width: px(1000) } : { alignSelf: 'stretch', maxWidth: 520 }),
     height: px(96),
     borderRadius: radius.button,
     backgroundColor: 'rgba(255,255,255,0.1)',
@@ -317,8 +321,12 @@ const styles = StyleSheet.create({
     fontSize: px(36),
   },
   error: { color: colors.danger, marginTop: px(20) },
-  pair: { flex: 1, flexDirection: 'row', alignItems: 'center', paddingHorizontal: px(160), gap: px(140) },
-  pairText: { flex: 1 },
+  connectPhone: { marginTop: 20, alignSelf: 'stretch', maxWidth: 520 },
+  // Telefon: sloupec bez QR (do fáze s přihlášením heslem jen nouzová cesta).
+  pair: isTV
+    ? { flex: 1, flexDirection: 'row', alignItems: 'center', paddingHorizontal: px(160), gap: px(140) }
+    : { flex: 1, justifyContent: 'center', paddingHorizontal: safe.x + 4 },
+  pairText: isTV ? { flex: 1 } : {},
   codeBox: {
     alignSelf: 'flex-start',
     marginTop: px(20),
@@ -330,8 +338,8 @@ const styles = StyleSheet.create({
     borderWidth: px(2),
     borderColor: 'rgba(255,255,255,0.18)',
   },
-  code: { fontFamily: fonts.heading, fontSize: px(110), lineHeight: px(124), letterSpacing: px(10), color: colors.text },
-  actions: { flexDirection: 'row', gap: px(24), marginTop: px(56) },
+  code: { fontFamily: fonts.heading, fontSize: isTV ? px(110) : 36, lineHeight: isTV ? px(124) : 44, letterSpacing: isTV ? px(10) : 3, color: colors.text },
+  actions: isTV ? { flexDirection: 'row', gap: px(24), marginTop: px(56) } : { gap: 10, marginTop: 28 },
   qrCol: { alignItems: 'center' },
   qr: {
     width: px(440),

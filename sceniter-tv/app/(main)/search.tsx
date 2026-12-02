@@ -5,16 +5,23 @@ import { useTranslation } from 'react-i18next'
 import { SearchIcon } from 'lucide-react-native'
 import { profileUrl, type Movie, type Person, type Show } from 'sceniter-shared'
 import { useSearch } from '@/api/queries'
-import { PersonCard, PosterCard } from '@/components/Cards'
+import { PERSON_W, PersonCard, PosterCard } from '@/components/Cards'
 import { Row } from '@/components/Row'
 import { T } from '@/components/T'
+import { isTV } from '@/lib/device'
 import { useDownFromInput } from '@/lib/inputEscape'
+import { SearchPhone } from '@/phone/SearchPhone'
 import { openMovie, openPerson, openShow } from '@/lib/nav'
 import { FocusGuide, type TVView } from '@/lib/tv'
 import { posterImage } from '@/lib/titles'
 import { card, colors, fonts, px, radius, safe } from '@/theme'
 
+/** Hledání: na telefonu vlastní rozložení (src/phone/SearchPhone.tsx). */
 export default function SearchScreen() {
+  return isTV ? <SearchTV /> : <SearchPhone />
+}
+
+function SearchTV() {
   const { t } = useTranslation()
   // Otevřeno tlačítkem Hledat v knihovně: fokus rovnou do pole (otevře klávesnici).
   const { focus } = useLocalSearchParams<{ focus?: string }>()
@@ -93,7 +100,7 @@ export default function SearchScreen() {
           <Row<Person>
             title={t('video.search.people')}
             items={r?.people ?? []}
-            itemWidth={px(200)}
+            itemWidth={PERSON_W}
             keyOf={(p) => p.id}
             render={(p) => <PersonCard title={p.name} image={profileUrl(p, px(170) * 2)} onPress={() => openPerson(p.id)} />}
           />

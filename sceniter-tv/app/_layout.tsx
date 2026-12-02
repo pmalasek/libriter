@@ -1,5 +1,6 @@
-import { useEffect } from 'react'
-import { AppState, BackHandler, Platform, TVEventControl } from 'react-native'
+import { Fragment, useEffect } from 'react'
+import { AppState, BackHandler, TVEventControl } from 'react-native'
+import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { Stack, router, usePathname } from 'expo-router'
 import * as SplashScreen from 'expo-splash-screen'
 import { StatusBar } from 'expo-status-bar'
@@ -14,7 +15,15 @@ import { handleSectionBack } from '@/lib/nav'
 import { PrefsProvider } from '@/lib/prefs'
 import { StartupLoading } from '@/components/States'
 import { PairScreen } from '@/screens/PairScreen'
-import { colors } from '@/theme'
+import { isTV } from '@/lib/device'
+import { colors, isTVOS } from '@/theme'
+
+/**
+ * Výřez a home indikátor jsou jen na telefonu. Na televizi provider vynechat:
+ * jeho nativní view přes celou plochu mění, jak Android hledá cíl fokusu –
+ * šipka vlevo z první karty na Domů pak nenašla boční menu.
+ */
+const SafeArea = isTV ? Fragment : SafeAreaProvider
 
 void SplashScreen.preventAutoHideAsync()
 SplashScreen.setOptions({ fade: true, duration: 300 })
@@ -42,12 +51,15 @@ focusManager.setEventListener((setFocused) => {
  * pryč z aplikace.
  * Na tvOS musí Menu na domovské obrazovce patřit systému (požadavek App
  * Store) – tam se klávesa uvolní.
+ *
+ * Na telefonu s Androidem platí totéž bez menu (sekce Zpět nezachytí);
+ * iPhone tlačítko Zpět nemá – tam je gesto a tlačítka v aplikaci.
  */
 function useBackBehaviour(ready: boolean) {
   const pathname = usePathname()
   const atRoot = pathname === '/' || !ready
   useEffect(() => {
-    if (Platform.OS === 'ios') {
+    if (isTVOS) {
       if (atRoot) TVEventControl.disableTVMenuKey()
       else TVEventControl.enableTVMenuKey()
     }
@@ -76,7 +88,8 @@ function Root() {
   if (status === 'loading') return <StartupLoading />
   if (status !== 'ready') return <PairScreen />
   return (
-    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg }, animation: 'fade' }}>
+    // Na telefonu výchozí přechod: iOS s ním umí gesto zpět od kraje displeje.
+    <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.bg }, animation: isTV ? 'fade' : 'default' }}>
       <Stack.Screen name="(main)" />
       <Stack.Screen name="player" options={{ animation: 'fade', contentStyle: { backgroundColor: '#000' } }} />
     </Stack>
@@ -99,15 +112,18 @@ export default function RootLayout() {
   if (!fontsLoaded) return null
 
   return (
-    <I18nextProvider i18n={i18n}>
-      <QueryClientProvider client={queryClient}>
-        <AuthProvider>
-          <PrefsProvider>
-            <StatusBar hidden />
-            <Root />
-          </PrefsProvider>
-        </AuthProvider>
-      </QueryClientProvider>
-    </I18nextProvider>
+    <SafeArea>
+      <I18nextProvider i18n={i18n}>
+        <QueryClientProvider client={queryClient}>
+          <AuthProvider>
+            <PrefsProvider>
+              {/* Televize stavový řádek nemá; telefon ho ukazuje světlý nad tmavou aplikací. */}
+              {isTV ? <StatusBar hidden /> : <StatusBar style="light" />}
+              <Root />
+            </PrefsProvider>
+          </AuthProvider>
+        </QueryClientProvider>
+      </I18nextProvider>
+    </SafeArea>
   )
 }

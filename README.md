@@ -485,11 +485,14 @@ nenastartuje a `docker-deploy` skončí na healthchecku.
 | `just tv-start` | Metro bundler TV aplikace Sceniteru (pro nainstalovaný debug build) |
 | `just tv-android` | Sestaví a spustí TV aplikaci na Android TV / Google TV (`adb connect <ip>`) nebo v emulátoru |
 | `just tv-ios` | Totéž v simulátoru Apple TV (jen macOS + Xcode s tvOS SDK) |
+| `just phone-ios [device]` | Totéž na iPhonu / iPadu – bez argumentu v simulátoru, s `device` na připojeném zařízení |
 | `just tv-apk` | Release APK k ruční instalaci na Google TV → `sceniter-tv/dist/` |
 | `just tv-aab` | Release AAB pro Google Play (Android TV) → `sceniter-tv/dist/` |
 | `just tv-ipa` | Release IPA pro Apple TV → `sceniter-tv/dist/` |
-| `just tv-release` | Zvýší verzi TV aplikace a sestaví AAB i IPA |
+| `just phone-ipa` | Release IPA pro iPhone a iPad → `sceniter-tv/dist/Sceniter-iOS.ipa` |
+| `just tv-release` | Zvýší verzi Sceniteru a sestaví AAB (TV i telefon) a IPA pro Apple TV i iPhone |
 | `just tv-testflight` | Sestaví release pro Apple TV a nahraje ho do TestFlight |
+| `just phone-testflight` | Sestaví release pro iPhone a iPad a nahraje ho do TestFlight |
 | `just tv-brand-assets` | Ikony, bannery a Top Shelf z `sceniter-tv/assets/brand/` (po změně loga) |
 | `just setup` | Nainstaluje vývojové nástroje (viz Požadavky) |
 | `just doctor` | Zkontroluje, co z nástrojů je a co chybí |

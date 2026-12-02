@@ -441,6 +441,10 @@ export default {
       expired: 'Le code a expiré.',
       newCode: 'Nouveau code',
       changeServer: 'Changer de serveur',
+      pairWithCode: 'Se connecter avec un code depuis un autre appareil',
+      usePassword: 'Se connecter avec un mot de passe',
+      showPassword: 'Afficher le mot de passe',
+      serverTooOld: 'Le serveur utilise une version plus ancienne qui ne permet pas la connexion depuis un téléphone. Connectez-vous avec un code.',
     },
     settings: {
       title: 'Réglages',
@@ -459,6 +463,8 @@ export default {
       about: 'À propos',
       version: 'Version {{version}}',
       appearance: 'Apparence',
+      language: 'Langue',
+      languageAccount: 'Comme le compte ({{name}})',
       themeReload: 'Rechargement avec le nouveau thème… Sinon, il s’appliquera au prochain lancement.',
     },
     nav: {

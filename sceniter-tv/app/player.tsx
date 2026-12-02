@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, AppState, BackHandler, Platform, StyleSheet, View, useWindowDimensions, type ViewStyle } from 'react-native'
 import { router, useLocalSearchParams, useNavigation } from 'expo-router'
+import { StatusBar } from 'expo-status-bar'
 import { useEventListener } from 'expo'
 import { VideoView, useVideoPlayer } from 'expo-video'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
@@ -23,12 +24,15 @@ import {
 import { episodeQuery, movieQuery, useEpisode, usePrefetchEpisode, usePrefetchPlayback } from '@/api/queries'
 import { Button } from '@/components/Button'
 import { T } from '@/components/T'
+import { isTV } from '@/lib/device'
 import { goToShowEpisode } from '@/lib/nav'
 import { usePrefs } from '@/lib/prefs'
 import { useTVEvents, type TVEvent, type TVView } from '@/lib/tv'
 import { deviceId } from '@/lib/storage'
 import { episodeShort } from '@/lib/titles'
 import { Chrome, NextUp, TracksPanel, UpNextPill } from '@/player/Overlay'
+import { useLandscapeWhilePlaying } from '@/player/orientation'
+import { LoadingBack, TouchChrome, TracksSheet } from '@/player/TouchChrome'
 import { playbackQueryOptions } from '@/player/playbackQuery'
 import { StreamSession, TranscodeBusyError } from '@/player/session'
 import { SubtitleOverlay, useCues } from '@/player/Subtitles'
@@ -100,6 +104,7 @@ function checkResume(qc: QueryClient, ids: { movieId?: string; episodeId?: strin
 }
 
 export default function PlayerScreen() {
+  useLandscapeWhilePlaying()
   const params = useLocalSearchParams<{
     mediaId: string
     movieId?: string
@@ -561,6 +566,17 @@ export default function PlayerScreen() {
     [commitScrub, poke],
   )
 
+  // Tažení časové osy prstem: cíl bez časovače, potvrdí ho až puštění.
+  const scrubAt = useCallback(
+    (target: number) => {
+      poke()
+      clearTimeout(scrubTimer.current)
+      scrubRef.current = target
+      setScrubTo(target)
+    },
+    [poke],
+  )
+
   const togglePlay = () => {
     poke()
     if (scrubRef.current !== undefined) commitScrub(scrubRef.current)
@@ -700,7 +716,8 @@ export default function PlayerScreen() {
         return true
       }
       // Viditelná lišta se nejdřív skryje; při pauze je vidět pořád, tam Zpět odchází.
-      if (chromeAt > 0 && !paused) {
+      // Na telefonu se lišta skrývá ťuknutím – Zpět rovnou odchází.
+      if (isTV && chromeAt > 0 && !paused) {
         hideChrome()
         return true
       }
@@ -744,6 +761,8 @@ export default function PlayerScreen() {
 
   return (
     <View style={styles.root}>
+      {/* Telefon: video přes celý displej, bez hodin a baterie. */}
+      {isTV ? null : <StatusBar hidden />}
       <VideoView
         player={player}
         style={aspect ? aspectBox(win, aspect) : StyleSheet.absoluteFill}
@@ -753,7 +772,31 @@ export default function PlayerScreen() {
 
       <SubtitleOverlay cues={cues} time={time} size={prefs.subtitleSize} raised={chromeVisible || panel} />
 
-      {phase === 'playing' && !error ? (
+      {phase === 'playing' && !error && !isTV ? (
+        <TouchChrome
+          title={params.title}
+          subtitle={current.subtitle}
+          time={time}
+          duration={duration || pb?.duration_sec || 0}
+          available={available}
+          readyFrom={readyFrom}
+          scrubTo={scrubTo}
+          paused={paused}
+          visible={chromeVisible}
+          nextLabel={nextEpisode?.media_id ? episodeShort(nextEpisode) : undefined}
+          onToggle={() => (chromeVisible ? hideChrome() : poke())}
+          onSkip={scrubBy}
+          onScrub={scrubAt}
+          onScrubEnd={() => commitScrub(scrubRef.current)}
+          onPlayPause={togglePlay}
+          onTracks={() => setPanel(true)}
+          onRestart={restartEpisode}
+          onNext={playNext}
+          onShow={episode.data ? openShow : undefined}
+        />
+      ) : null}
+
+      {phase === 'playing' && !error && isTV ? (
         <Chrome
           ref={seekRef}
           title={params.title}
@@ -784,7 +827,22 @@ export default function PlayerScreen() {
         <UpNextPill label={episodeShort(nextEpisode)} onPlay={playNext} onFocus={() => (zone.current = 'upnext')} />
       ) : null}
 
-      {panel && pb ? (
+      {panel && pb && !isTV ? (
+        <TracksSheet
+          pb={pb}
+          subtitleKey={subtitleKey ?? ''}
+          aspect={aspect}
+          onAspect={changeAspect}
+          onAudio={changeAudio}
+          onSubtitle={(key) => {
+            setSubtitleKey(key)
+            setPanel(false)
+          }}
+          onClose={() => setPanel(false)}
+        />
+      ) : null}
+
+      {panel && pb && isTV ? (
         <TracksPanel
           pb={pb}
           subtitleKey={subtitleKey ?? ''}
@@ -804,6 +862,7 @@ export default function PlayerScreen() {
           <T dim style={{ marginTop: px(24) }}>
             {t(phase === 'resuming' ? 'video.player.resuming' : phase === 'seeking' ? 'video.tv.player.seeking' : 'video.player.loading')}
           </T>
+          {isTV ? null : <LoadingBack />}
         </View>
       ) : null}
 

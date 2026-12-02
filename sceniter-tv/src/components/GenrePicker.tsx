@@ -2,7 +2,9 @@ import { useEffect } from 'react'
 import { BackHandler, Dimensions, ScrollView, StyleSheet, TVFocusGuideView, View } from 'react-native'
 import { useTranslation } from 'react-i18next'
 import { colors, px, radius } from '@/theme'
+import { isTV } from '@/lib/device'
 import { Button } from './Button'
+import { Sheet, SheetOption } from './Sheet'
 import { T } from './T'
 
 const COLUMNS = 3
@@ -16,6 +18,7 @@ const OPTION_W = Math.floor((PANEL_W - BORDER * 2 - PAD * 2 - GAP * (COLUMNS - 1
 /**
  * Výběr žánru přes obrazovku. Žánrů bývají desítky, proto mřížka po třech
  * a posun, když se nevejdou. Prázdný žánr = všechny. Zpět zavře bez změny.
+ * Na telefonu spodní panel se seznamem pod sebou.
  */
 export function GenrePicker({
   genres,
@@ -39,6 +42,20 @@ export function GenrePicker({
   }, [onClose])
 
   const options = ['', ...genres]
+  if (!isTV) {
+    return (
+      <Sheet title={t('video.tv.genre.title')} onClose={onClose}>
+        {options.map((g) => (
+          <SheetOption
+            key={g || '*'}
+            label={g || t('video.list.allGenres')}
+            selected={g === value}
+            onPress={() => (g === value ? onClose() : onSelect(g))}
+          />
+        ))}
+      </Sheet>
+    )
+  }
   return (
     <View style={styles.scrim}>
       <View style={styles.panel}>

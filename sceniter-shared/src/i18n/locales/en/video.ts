@@ -440,6 +440,10 @@ export default {
       expired: 'The code has expired.',
       newCode: 'Get a new code',
       changeServer: 'Change server',
+      pairWithCode: 'Sign in with a code from another device',
+      usePassword: 'Sign in with password',
+      showPassword: 'Show password',
+      serverTooOld: 'The server runs an older version that doesn\'t support signing in from a phone. Sign in with a code instead.',
     },
     settings: {
       title: 'Settings',
@@ -458,6 +462,8 @@ export default {
       about: 'About',
       version: 'Version {{version}}',
       appearance: 'Appearance',
+      language: 'Language',
+      languageAccount: 'Same as account ({{name}})',
       themeReload: 'Reloading with the new theme… If nothing happens, it applies the next time the app starts.',
     },
     nav: {

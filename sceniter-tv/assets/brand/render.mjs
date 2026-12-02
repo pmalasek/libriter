@@ -1,4 +1,4 @@
-// Vyrenderuje ikony a bannery TV aplikace z mark.svg do ../*.png.
+// Vyrenderuje ikony a bannery aplikace (TV i telefon) z mark.svg do ../*.png.
 // Spuštění: node render.mjs <cesta k @resvg/resvg-js> (viz brand-assets.sh).
 import { readFileSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -50,8 +50,26 @@ function render(name, w, h, body) {
   console.log(`  ${name} (${w}×${h})`)
 }
 
-// Ikona aplikace (Android TV launcher, obecná ikona Expo).
+// Ikona aplikace (Android TV launcher, iPhone, obecná ikona Expo).
 render('icon.png', 1024, 1024, markAt(0, 0, 1024))
+
+// Adaptivní ikona Androidu (launcher telefonu): systém si tvar ořízne sám,
+// proto zvlášť pozadí (gradient dlaždice přes celou plochu) a popředí (jen
+// symbol, uvnitř bezpečné zóny 66 %). Monochromatickou si systém obarví.
+const glyph = markInner.replace(/<rect[^>]*url\(#tile\)[^>]*\/>/, '')
+if (glyph === markInner) throw new Error('mark.svg: dlaždice (rect s url(#tile)) nenalezena')
+const ICON_GLYPH = 900 // symbol zabírá ~63 % plochy značky → ~55 % ikony
+const glyphAt = (body) =>
+  `<svg x="${(1024 - ICON_GLYPH) / 2}" y="${(1024 - ICON_GLYPH) / 2}" width="${ICON_GLYPH}" height="${ICON_GLYPH}" viewBox="0 0 32 32">${body}</svg>`
+render(
+  'android-icon-background.png',
+  1024,
+  1024,
+  `<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1B3A8F"/><stop offset="1" stop-color="#0B1020"/></linearGradient></defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>`,
+)
+render('android-icon-foreground.png', 1024, 1024, glyphAt(glyph))
+render('android-icon-monochrome.png', 1024, 1024, glyphAt(glyph.replaceAll('url(#m)', '#FFFFFF')))
 // Spouštěcí obrazovka – značka na průhledném pozadí, barvu dává app.json.
 render('splash.png', 512, 512, markAt(56, 56, 400))
 // Android TV banner (launcher Google TV) 320×180.

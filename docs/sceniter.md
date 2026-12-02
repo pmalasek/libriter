@@ -275,20 +275,39 @@ přidala. „Označit jako nezhlédnuté“ historii nemaže, smazání uživate
 
 Chyby mají stejný tvar jako v Libriteru: `{"error": "…", "code": "sceniter.disabled"}`.
 
-## TV aplikace (Apple TV, Google TV)
+## TV a mobilní aplikace (Apple TV, Google TV, iPhone, iPad, Android)
 
 Jen přehrávač – prohlížení knihoven, detail, hledání a přehrávání, žádné úpravy.
 Zdroj je v `sceniter-tv/` (Expo + react-native-tvos + expo-video, jedna
-codebase pro obě platformy). Nejde o npm workspace: fork React Native by se
+codebase pro všechny platformy). Nejde o npm workspace: fork React Native by se
 v jednom stromu pobil s mobilem Libriteru, proto má vlastní `node_modules`
 a `package-lock.json`; `sceniter-shared` a `core-shared` bere Metro přímo ze
-zdrojů. Recepty: `just tv-start`, `tv-android`, `tv-ios`, `tv-apk`, `tv-aab`,
-`tv-testflight`.
+zdrojů. Recepty: `just tv-start`, `tv-android`, `tv-ios`, `phone-ios`, `tv-apk`,
+`tv-aab`, `tv-ipa`, `phone-ipa`, `tv-testflight`, `phone-testflight`, `tv-release`.
+
+**Jedna aplikace pro televizi i telefon.** Identita je společná
+(`cz.sceniter.tv`, jeden záznam v Google Play i App Store, společná verze).
+Na Androidu je to jedno AAB s `LAUNCHER` i `LEANBACK_LAUNCHER`; televizní nebo
+dotykové rozhraní se volí za běhu podle `Platform.isTV` (`src/lib/device.ts`),
+proto se nepoužívají soubory `*.tv.tsx`, ale větvení v kódu. iOS a tvOS jsou
+dvě SDK – `ios/` se generuje pro jeden cíl (`ios/.target`) a při změně se
+vygeneruje znovu, takže střídání `tv-ios` a `phone-ios` prodlouží build.
+Telefonní obrazovky jsou v `src/phone/` a vzhledem vycházejí z mobilního
+Libriteru (spodní lišta Domů · Procházet · Hledat · Nastavení, karty, spodní
+panely pro výběr). Na výšku se obsah skládá do mřížek, vodorovné rolování
+je jen na šířku. Telefon se přihlašuje heslem (`/auth/login` →
+`/auth/mobile-token`, stejně jako mobil Libriteru); párování kódem zůstává
+jako druhá možnost. Přehrávač se na telefonu zamkne na šířku a skryje stavový
+řádek (`expo-screen-orientation`, na tvOS ho autolinking vynechá – podspec
+tvOS nepodporuje). Ovládání: ťuknutí ukáže lištu, dvojité ťuknutí vlevo /
+vpravo přetočí o 10 s, časová osa jde táhnout, zvuk a titulky ve spodním
+panelu. Obraz v obraze ani přehrávání na pozadí aplikace nemá.
 
 **Ovládání.** Boční menu má Hledat, Domů, každou knihovnu zvlášť (název
 a ikona z administrace, pořadí jako na webu) a Nastavení. Výpis knihovny má
 jediné tlačítko řazení; volba se pamatuje v televizi pro každou knihovnu.
-OK v menu otevře sekci a předá fokus do ní. Zpět v sekci zaměří menu, z menu
+OK v menu otevře sekci a předá fokus do ní. Zpět hluboko v sekci (Domů,
+knihovna) nejdřív odroluje nahoru na první položku, odtud zaměří menu, z menu
 vede na Domů, z Domů ven z aplikace.
 
 **Vzhled.** Televize je vždy tmavá; barevné téma (Midnight, Emerald, Burgundy)
