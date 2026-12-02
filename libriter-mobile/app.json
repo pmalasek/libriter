@@ -2,7 +2,7 @@
   "expo": {
     "name": "Libriter",
     "slug": "libriter-mobile",
-    "version": "1.2.0",
+    "version": "1.2.1",
     "scheme": "libriter",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
@@ -12,7 +12,7 @@
       "supportsTablet": true,
       "bundleIdentifier": "cz.libriter.app",
       "appleTeamId": "QL5UHGHK98",
-      "buildNumber": "8",
+      "buildNumber": "9",
       "infoPlist": {
         "UIBackgroundModes": [
           "audio"
@@ -22,7 +22,7 @@
     },
     "android": {
       "package": "com.libriter.app",
-      "versionCode": 8,
+      "versionCode": 9,
       "adaptiveIcon": {
         "backgroundColor": "#07304D",
         "foregroundImage": "./assets/android-icon-foreground.png",
@@ -60,6 +60,7 @@
         }
       ],
       "./plugins/withAndroidReleaseSigning",
+      "./plugins/withAndroidProguardRules",
       "expo-localization",
       "expo-background-task",
       "expo-font",

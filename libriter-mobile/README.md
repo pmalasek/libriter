@@ -272,6 +272,14 @@ zkopíruje do `~/.config/libriter/` a zapíše `gradle.properties`. Funguje i pr
 klíč vytvořený jinde (Android Studio, EAS): u úložiště s víc klíči je potřeba
 přidat alias, `just mobile-keystore-import <soubor> <alias>`.
 
+Release build Androidu zmenšuje kód přes R8. Od AGP 9 (Expo SDK 58) R8 u
+pravidla `-keep class X` bez složených závorek nezachová výchozí konstruktor
+a WorkManager pak hned při startu spadne na
+`NoSuchMethodException: WorkDatabase_Impl.<init>` (tak vyšla verze 1.2.0).
+Chybějící pravidla doplňuje plugin
+[`plugins/withAndroidProguardRules.js`](plugins/withAndroidProguardRules.js).
+Debug build R8 nepouští, takže podobné chyby se ukážou až v `just mobile-apk`.
+
 **iOS** – `just mobile-ipa` spustí `xcodebuild archive` a `-exportArchive`
 s automatickým podepisováním. Potřebuje **placený** Apple Developer účet
 přihlášený v Xcode (Settings → Accounts) a Team ID v `app.json`
