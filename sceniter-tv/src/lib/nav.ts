@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react'
+import { TVEventControl } from 'react-native'
 import { router } from 'expo-router'
+import { isTVOS } from '@/theme'
 
 export interface PlayParams {
   mediaId: string
@@ -63,6 +65,20 @@ export function setSectionBack(fn: (() => boolean) | null) {
   sectionBack = fn
 }
 export const handleSectionBack = () => sectionBack?.() ?? false
+
+/**
+ * Klávesa Menu na tvOS. Aplikace ji dostává jen, když má co udělat: mimo
+ * Domů vždy, na Domů jen s fokusem v obsahu (Zpět vede na první položku,
+ * pak do menu). Z bočního menu na Domů a na obrazovce párování patří
+ * systému, který aplikaci zavře (požadavek App Store).
+ */
+const menuKey = { atRoot: true, inMain: false, sectionMenu: false }
+export function setMenuKeyState(patch: Partial<typeof menuKey>) {
+  Object.assign(menuKey, patch)
+  if (!isTVOS) return
+  if (!menuKey.atRoot || (menuKey.inMain && !menuKey.sectionMenu)) TVEventControl.enableTVMenuKey()
+  else TVEventControl.disableTVMenuKey()
+}
 
 /**
  * Zpět na televizi nejdřív vrací na první položku stránky úplně nahoře, až

@@ -1,5 +1,5 @@
 import { Fragment, useEffect } from 'react'
-import { AppState, BackHandler, TVEventControl } from 'react-native'
+import { AppState, BackHandler } from 'react-native'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { Stack, router, usePathname } from 'expo-router'
 import * as SplashScreen from 'expo-splash-screen'
@@ -11,12 +11,12 @@ import { BricolageGrotesque_600SemiBold, BricolageGrotesque_700Bold } from '@exp
 import { Geist_400Regular, Geist_500Medium, Geist_600SemiBold } from '@expo-google-fonts/geist'
 import { i18n } from 'sceniter-shared'
 import { AuthProvider, useAuth } from '@/auth/AuthProvider'
-import { handleSectionBack } from '@/lib/nav'
+import { handleSectionBack, setMenuKeyState } from '@/lib/nav'
 import { PrefsProvider } from '@/lib/prefs'
 import { StartupLoading } from '@/components/States'
 import { PairScreen } from '@/screens/PairScreen'
 import { isTV } from '@/lib/device'
-import { colors, isTVOS } from '@/theme'
+import { colors } from '@/theme'
 
 /**
  * Výřez a home indikátor jsou jen na telefonu. Na televizi provider vynechat:
@@ -50,7 +50,7 @@ focusManager.setEventListener((setFocused) => {
  * v sekci (i na Domů) nejdřív do bočního menu, z menu na Domů, z menu na Domů
  * pryč z aplikace.
  * Na tvOS musí Menu na domovské obrazovce patřit systému (požadavek App
- * Store) – tam se klávesa uvolní.
+ * Store) – klávesa se uvolní, jakmile je fokus v menu (viz setMenuKeyState).
  *
  * Na telefonu s Androidem platí totéž bez menu (sekce Zpět nezachytí);
  * iPhone tlačítko Zpět nemá – tam je gesto a tlačítka v aplikaci.
@@ -58,12 +58,7 @@ focusManager.setEventListener((setFocused) => {
 function useBackBehaviour(ready: boolean) {
   const pathname = usePathname()
   const atRoot = pathname === '/' || !ready
-  useEffect(() => {
-    if (isTVOS) {
-      if (atRoot) TVEventControl.disableTVMenuKey()
-      else TVEventControl.enableTVMenuKey()
-    }
-  }, [atRoot])
+  useEffect(() => setMenuKeyState({ atRoot }), [atRoot])
   useEffect(() => {
     const sub = BackHandler.addEventListener('hardwareBackPress', () => {
       if (router.canGoBack()) {

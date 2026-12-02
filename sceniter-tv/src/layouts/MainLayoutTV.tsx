@@ -3,7 +3,7 @@ import { StyleSheet, View } from 'react-native'
 import { Slot, router, usePathname } from 'expo-router'
 import { Glow } from '@/components/Glow'
 import { NAV_COLLAPSED, SideNav, type SideNavHandle } from '@/components/SideNav'
-import { goSectionTop, setSectionBack } from '@/lib/nav'
+import { goSectionTop, setMenuKeyState, setSectionBack } from '@/lib/nav'
 import { useTVEvents, type TVView } from '@/lib/tv'
 import { pathOf, sectionOf, type NavKey } from '@/lib/navItems'
 import { colors } from '@/theme'
@@ -88,6 +88,10 @@ export function MainLayoutTV() {
     })
     return () => setSectionBack(null)
   }, [current])
+  useEffect(() => {
+    setMenuKeyState({ inMain: true })
+    return () => setMenuKeyState({ inMain: false, sectionMenu: false })
+  }, [])
 
   return (
     <View style={styles.root}>
@@ -115,7 +119,10 @@ export function MainLayoutTV() {
         }}
         // Uživatel se v menu pohnul jinam – nová stránka mu fokus nevezme.
         onItemFocus={(k) => selected.current !== null && k !== selected.current && stopFocusing()}
-        onFocusChange={(inside) => (menuFocused.current = inside)}
+        onFocusChange={(inside) => {
+          menuFocused.current = inside
+          setMenuKeyState({ sectionMenu: inside })
+        }}
       />
     </View>
   )

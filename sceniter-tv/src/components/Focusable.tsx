@@ -22,10 +22,16 @@ const PRESS_SCALE = 0.96
  * focused = false a prvek se pod prstem lehce zmenší a ztlumí.
  */
 export const Focusable = forwardRef<TVView, FocusableProps>(function Focusable(
-  { style, scale = card.focusScale, children, onFocus, onBlur, onPressIn, onPressOut, ...rest },
+  { style, scale = card.focusScale, children, onFocus, onBlur, onPressIn, onPressOut, hasTVPreferredFocus, ...rest },
   ref,
 ) {
   const [focused, setFocused] = useState(false)
+  // Na tvOS si prvek s hasTVPreferredFocus bere fokus zpět při každé změně
+  // rozložení (RCTViewComponentView updateLayoutMetrics) – po otevření menu
+  // by ho karta hned sebrala. Žádost proto platí jen do prvního zaměření;
+  // když zmizí a přijde znovu, platí zase.
+  const [granted, setGranted] = useState(false)
+  if (!hasTVPreferredFocus && granted) setGranted(false)
   const anim = useRef(new Animated.Value(1)).current
   const dim = useRef(new Animated.Value(1)).current
 
@@ -66,9 +72,11 @@ export const Focusable = forwardRef<TVView, FocusableProps>(function Focusable(
     <Pressable
       ref={hostRef(ref)}
       {...rest}
+      hasTVPreferredFocus={!!hasTVPreferredFocus && !granted}
       onPressIn={onPressIn}
       onPressOut={onPressOut}
       onFocus={(e) => {
+        if (hasTVPreferredFocus) setGranted(true)
         setFocused(true)
         animate(scale || 1)
         onFocus?.(e)
