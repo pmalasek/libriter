@@ -53,6 +53,19 @@ func watchingUser(u coremodel.User) WatchingUser {
 	return WatchingUser{ID: u.ID, DisplayName: u.DisplayName, Email: u.Email, Role: u.Role}
 }
 
+// Users vrátí všechny účty podle ID (pro administraci převodů: kdo převádí).
+func (w *Watching) Users(ctx context.Context) (map[uuid.UUID]WatchingUser, error) {
+	users, err := w.users.List(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("seznam uživatelů: %w", err)
+	}
+	out := make(map[uuid.UUID]WatchingUser, len(users))
+	for _, u := range users {
+		out[u.ID] = watchingUser(u)
+	}
+	return out, nil
+}
+
 // WatchingSummary je řádek přehledu sledování: jeden uživatel a součty jeho
 // historie. Účet, který zatím nic nesledoval, má nuly a last_watched_at chybí.
 type WatchingSummary struct {

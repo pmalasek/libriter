@@ -53,7 +53,7 @@ func (p *Product) Init(d product.Deps) error {
 		d.Plugins.OnChange(matcher.Kick) // nově nainstalovaný zdroj spáruje, co čeká
 	}
 
-	hls := stream.NewManager(cfg.TranscodeRoot, cfg.TranscodeMaxSessions, time.Duration(cfg.TranscodeIdleSeconds)*time.Second)
+	hls := stream.NewManager(cfg.TranscodeRoot, cfg.TranscodeMaxSessions, cfg.TranscodeMaxLightSessions, time.Duration(cfg.TranscodeIdleSeconds)*time.Second)
 	if err := os.MkdirAll(cfg.TranscodeRoot, 0o755); err != nil {
 		slog.Warn("TRANSCODE_ROOT nejde vytvořit – převody videa nepůjdou", "path", cfg.TranscodeRoot, "err", err)
 	}

@@ -18,7 +18,7 @@ import {
 import { formatClock, languageName, trackLabel, type AspectRatio, type Playback } from 'sceniter-shared'
 import { Sheet, SheetOption } from '@/components/Sheet'
 import { useLayout } from '@/lib/device'
-import { Eyebrow, Muted } from '@/phone/ui'
+import { Eyebrow, Muted, PButton } from '@/phone/ui'
 import { fonts, ph, sp } from '@/theme'
 
 const SKIP = 10
@@ -502,9 +502,28 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.55)',
   },
   flashText: { color: '#fff', fontFamily: fonts.bodyBold, fontSize: 14 },
+  error: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,0.75)' },
+  errorText: { color: '#fff', fontFamily: fonts.bodyMedium, fontSize: 17, lineHeight: 24, textAlign: 'center', maxWidth: 560 },
+  errorActions: { flexDirection: 'row', gap: sp.sm + 4, marginTop: sp.lg },
   section: { marginTop: sp.md, marginBottom: sp.xs, marginHorizontal: sp.md },
   note: { marginHorizontal: sp.md, marginTop: sp.sm },
 })
+
+/** Chyba přehrávání na telefonu: hláška a tlačítka mimo výřez displeje. */
+export function PlayerError({ message, onRetry }: { message: string; onRetry: () => void }) {
+  const { t } = useTranslation()
+  const { insets } = useLayout()
+  const pad = Math.max(insets.left, insets.right, sp.lg)
+  return (
+    <View style={[styles.error, { paddingLeft: pad, paddingRight: pad }]}>
+      <Text style={styles.errorText}>{message}</Text>
+      <View style={styles.errorActions}>
+        <PButton icon={RotateCcwIcon} label={t('video.player.retry')} onPress={onRetry} />
+        <PButton variant="outline" icon={ArrowLeftIcon} label={t('video.player.back')} onPress={() => router.back()} />
+      </View>
+    </View>
+  )
+}
 
 /** Šipka zpět při načítání – na iPhonu jinak není jak odejít. */
 export function LoadingBack() {

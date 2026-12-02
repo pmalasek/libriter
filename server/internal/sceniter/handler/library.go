@@ -19,6 +19,7 @@ import (
 	"mediater/internal/sceniter/scanner"
 	"mediater/internal/sceniter/service"
 	"mediater/internal/sceniter/storage"
+	"mediater/internal/sceniter/stream"
 )
 
 // GET /sceniter/images/{name}
@@ -938,9 +939,46 @@ func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// transcodeRow je převod v administraci i s tím, kdo a co převádí.
+type transcodeRow struct {
+	stream.SessionInfo
+	User  *service.WatchingUser `json:"user,omitempty"`
+	Title *storage.MediaTitle   `json:"title,omitempty"`
+}
+
 // GET /sceniter/admin/transcode
+//
+// Jména a tituly jsou doplněk: když se nenačtou, výpis převodů (a tlačítko
+// Ukončit) funguje dál jen s ID.
 func (h *Handler) TranscodeSessions(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, h.HLS.List())
+	sessions := h.HLS.List()
+	rows := make([]transcodeRow, len(sessions))
+	ids := make([]uuid.UUID, 0, len(sessions))
+	for i, s := range sessions {
+		rows[i].SessionInfo = s
+		ids = append(ids, s.MediaID)
+	}
+	if len(sessions) > 0 {
+		titles, err := h.Store.MediaTitles(r.Context(), ids)
+		if err != nil {
+			slog.Warn("sceniter: tituly převodů", "err", err)
+		}
+		var users map[uuid.UUID]service.WatchingUser
+		if h.Watching != nil {
+			if users, err = h.Watching.Users(r.Context()); err != nil {
+				slog.Warn("sceniter: uživatelé převodů", "err", err)
+			}
+		}
+		for i := range rows {
+			if t, ok := titles[rows[i].MediaID]; ok {
+				rows[i].Title = &t
+			}
+			if u, ok := users[rows[i].UserID]; ok {
+				rows[i].User = &u
+			}
+		}
+	}
+	writeJSON(w, http.StatusOK, rows)
 }
 
 // DELETE /sceniter/admin/transcode/{session}

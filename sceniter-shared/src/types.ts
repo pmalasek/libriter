@@ -658,6 +658,20 @@ export interface TranscodeSession {
   last_access: string
   running: boolean
   error?: string
+  /** Kdo převádí; chybí, když se účet nepodařilo dohledat. */
+  user?: { id: string; display_name: string; email: string; role: string }
+  /** Co se převádí: film, nebo díl seriálu; chybí u smazaného souboru. */
+  title?: {
+    movie_id?: string
+    movie_title?: string
+    movie_year?: number
+    show_id?: string
+    show_title?: string
+    season?: number
+    episode_id?: string
+    episode?: number
+    episode_title?: string
+  }
 }
 
 export interface TitlePatch {

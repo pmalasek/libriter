@@ -18,8 +18,11 @@ type Config struct {
 	ImageRoot string
 	// TranscodeRoot je pracovní adresář HLS převodů; obsah je dočasný.
 	TranscodeRoot string
-	// TranscodeMaxSessions omezuje souběžné převody (každý vytíží CPU).
+	// TranscodeMaxSessions omezuje souběžné plné převody obrazu (každý vytíží CPU).
 	TranscodeMaxSessions int
+	// TranscodeMaxLightSessions omezuje souběžná přebalení a převody
+	// samotného zvuku – obraz se jen kopíruje, stojí zlomek plného převodu.
+	TranscodeMaxLightSessions int
 	// TranscodeIdleSeconds: převod, na který nikdo nesáhl, se po této době ukončí.
 	TranscodeIdleSeconds int
 	// TranscodeMaxHeight je strop výšky obrazu při plném převodu.
@@ -32,13 +35,14 @@ type Config struct {
 // LoadConfig načte konfiguraci Sceniteru.
 func LoadConfig(c *config.Config) Config {
 	cfg := Config{
-		VideoRoot:            c.EnvPath("VIDEO_ROOT", ""),
-		ImageRoot:            c.EnvPath("SCENITER_IMAGE_ROOT", ""),
-		TranscodeRoot:        c.EnvPath("TRANSCODE_ROOT", ""),
-		TranscodeMaxSessions: c.EnvInt("TRANSCODE_MAX_SESSIONS", 2),
-		TranscodeIdleSeconds: c.EnvInt("TRANSCODE_IDLE_SECONDS", 60),
-		TranscodeMaxHeight:   c.EnvInt("TRANSCODE_MAX_HEIGHT", 1080),
-		RescanMinutes:        c.EnvInt("SCENITER_RESCAN_MINUTES", 0),
+		VideoRoot:                 c.EnvPath("VIDEO_ROOT", ""),
+		ImageRoot:                 c.EnvPath("SCENITER_IMAGE_ROOT", ""),
+		TranscodeRoot:             c.EnvPath("TRANSCODE_ROOT", ""),
+		TranscodeMaxSessions:      c.EnvInt("TRANSCODE_MAX_SESSIONS", 2),
+		TranscodeMaxLightSessions: c.EnvInt("TRANSCODE_MAX_LIGHT_SESSIONS", 8),
+		TranscodeIdleSeconds:      c.EnvInt("TRANSCODE_IDLE_SECONDS", 60),
+		TranscodeMaxHeight:        c.EnvInt("TRANSCODE_MAX_HEIGHT", 1080),
+		RescanMinutes:             c.EnvInt("SCENITER_RESCAN_MINUTES", 0),
 	}
 	// Obrázky vedle obálek knih – kdo nastaví jen COVER_ROOT, chce data pohromadě.
 	if cfg.ImageRoot == "" {
@@ -49,6 +53,9 @@ func LoadConfig(c *config.Config) Config {
 	}
 	if cfg.TranscodeMaxSessions < 1 {
 		cfg.TranscodeMaxSessions = 1
+	}
+	if cfg.TranscodeMaxLightSessions < 1 {
+		cfg.TranscodeMaxLightSessions = 1
 	}
 	if cfg.TranscodeIdleSeconds < 10 {
 		cfg.TranscodeIdleSeconds = 10

@@ -32,7 +32,7 @@ import { deviceId } from '@/lib/storage'
 import { episodeShort } from '@/lib/titles'
 import { Chrome, NextUp, TracksPanel, UpNextPill } from '@/player/Overlay'
 import { useLandscapeWhilePlaying } from '@/player/orientation'
-import { LoadingBack, TouchChrome, TracksSheet } from '@/player/TouchChrome'
+import { LoadingBack, PlayerError, TouchChrome, TracksSheet } from '@/player/TouchChrome'
 import { playbackQueryOptions } from '@/player/playbackQuery'
 import { StreamSession, TranscodeBusyError } from '@/player/session'
 import { SubtitleOverlay, useCues } from '@/player/Subtitles'
@@ -866,7 +866,17 @@ export default function PlayerScreen() {
         </View>
       ) : null}
 
-      {error ? (
+      {error && !isTV ? (
+        <PlayerError
+          message={error}
+          onRetry={() => {
+            setFailure(null)
+            restart()
+          }}
+        />
+      ) : null}
+
+      {error && isTV ? (
         <View style={[styles.center, styles.scrim]}>
           <T variant="section" style={{ textAlign: 'center', maxWidth: px(1100) }}>
             {error}

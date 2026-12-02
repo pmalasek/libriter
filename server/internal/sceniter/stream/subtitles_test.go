@@ -89,7 +89,7 @@ func TestTranscodeSeekRestarts(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	m := NewManager(t.TempDir(), 1, time.Minute)
+	m := NewManager(t.TempDir(), 1, 1, time.Minute)
 	m.Start(ctx)
 	s, err := m.Open(Options{UserID: uuid.New(), MediaID: uuid.New(), Path: src, Mode: ModeTranscode, Duration: 60})
 	if err != nil {

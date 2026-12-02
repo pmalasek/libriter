@@ -21,7 +21,8 @@ import (
 )
 
 var (
-	// ErrBusy znamená, že běží maximum převodů (TRANSCODE_MAX_SESSIONS).
+	// ErrBusy znamená, že běží maximum převodů daného druhu
+	// (TRANSCODE_MAX_SESSIONS, TRANSCODE_MAX_LIGHT_SESSIONS).
 	ErrBusy = errors.New("server už převádí maximum videí najednou")
 	// ErrNoFFmpeg znamená, že ffmpeg na serveru chybí.
 	ErrNoFFmpeg = errors.New("ffmpeg není nainstalovaný")
@@ -101,9 +102,10 @@ type Manager struct {
 	ffmpeg  string
 	ffprobe string
 	root    string
-	max     int
-	idle    time.Duration
-	log     *slog.Logger
+	// limits[slot] je strop souběžných převodů druhu slot (viz slotOf).
+	limits [slots]int
+	idle   time.Duration
+	log    *slog.Logger
 
 	appCtx context.Context
 
@@ -112,13 +114,29 @@ type Manager struct {
 	byKey    map[string]*Session
 	// pending jsou místa v limitu rezervovaná převody, které ještě
 	// zjišťují začátek (seekLanding) – i to spouští ffprobe a ffmpeg.
-	pending int
+	pending [slots]int
+}
+
+// Druhy převodů s vlastním limitem. Plný převod obrazu vytíží CPU;
+// přebalení a převod samotného zvuku stojí zlomek, a kdyby sdílely jeden
+// strop, pár přehrání ze Safari nebo z televize by zablokovalo ostatní.
+const (
+	slotLight = iota // remux, transcode_audio: obraz se jen kopíruje
+	slotVideo        // transcode: převádí se obraz
+	slots
+)
+
+func slotOf(mode string) int {
+	if mode == ModeTranscode {
+		return slotVideo
+	}
+	return slotLight
 }
 
 // NewManager vytvoří správce převodů. root je pracovní adresář (obsah se při
-// startu maže), max strop souběžných převodů a idle doba nečinnosti, po
-// které se převod ukončí.
-func NewManager(root string, max int, idle time.Duration) *Manager {
+// startu maže), maxVideo strop souběžných převodů obrazu, maxLight strop
+// přebalení a převodů zvuku a idle doba nečinnosti, po které se převod ukončí.
+func NewManager(root string, maxVideo, maxLight int, idle time.Duration) *Manager {
 	ffmpeg, err := exec.LookPath("ffmpeg")
 	if err != nil {
 		slog.Warn("ffmpeg nenalezen – videa půjdou přehrát jen přímo")
@@ -126,7 +144,8 @@ func NewManager(root string, max int, idle time.Duration) *Manager {
 	}
 	// Bez ffprobe přebalení začíná vždy od začátku (skok jen do hotové části).
 	ffprobe, _ := exec.LookPath("ffprobe")
-	return &Manager{ffmpeg: ffmpeg, ffprobe: ffprobe, root: root, max: max, idle: idle,
+	limits := [slots]int{slotLight: maxLight, slotVideo: maxVideo}
+	return &Manager{ffmpeg: ffmpeg, ffprobe: ffprobe, root: root, limits: limits, idle: idle,
 		log: slog.Default().With("component", "sceniter-hls"), appCtx: context.Background(),
 		sessions: map[string]*Session{}, byKey: map[string]*Session{}}
 }
@@ -186,17 +205,18 @@ func (m *Manager) Open(o Options) (*Session, error) {
 	// zkusí běžící převod. Jinak se pod zámkem rezervuje místo v limitu –
 	// ještě před seekLanding, který sám spouští ffprobe a ffmpeg; bez
 	// rezervace by souběžné požadavky limit obešly.
+	slot := slotOf(o.Mode)
 	m.mu.Lock()
 	if s, ok := m.byKey[key]; ok {
 		s.touch()
 		m.mu.Unlock()
 		return s, nil
 	}
-	if m.usedLocked(o)+m.pending >= m.max {
+	if m.usedLocked(o)+m.pending[slot] >= m.limits[slot] {
 		m.mu.Unlock()
 		return nil, ErrBusy
 	}
-	m.pending++
+	m.pending[slot]++
 	m.mu.Unlock()
 
 	// Místo začátku se zjišťuje mimo zámek (ffmpeg čte soubor).
@@ -213,7 +233,7 @@ func (m *Manager) Open(o Options) (*Session, error) {
 	defer m.mu.Unlock()
 	// Rezervace končí tady v každém případě: buď z ní vznikne session,
 	// nebo se vrací chyba.
-	m.pending--
+	m.pending[slot]--
 	if s, ok := m.byKey[key]; ok {
 		s.touch()
 		return s, nil
@@ -225,7 +245,7 @@ func (m *Manager) Open(o Options) (*Session, error) {
 			m.removeLocked(s)
 		}
 	}
-	if len(m.sessions)+m.pending >= m.max {
+	if m.countLocked(slot)+m.pending[slot] >= m.limits[slot] {
 		return nil, ErrBusy
 	}
 
@@ -245,12 +265,25 @@ func (m *Manager) Open(o Options) (*Session, error) {
 	return s, nil
 }
 
-// usedLocked spočítá místa obsazená převody, které Open pro o nenahradí
-// (převody téhož souboru stejného uživatele se při spuštění ukončí).
+// usedLocked spočítá místa v limitu převodu o obsazená převody, které Open
+// pro o nenahradí (převody téhož souboru stejného uživatele se při spuštění
+// ukončí).
 func (m *Manager) usedLocked(o Options) int {
+	slot := slotOf(o.Mode)
 	n := 0
 	for _, s := range m.sessions {
-		if s.UserID != o.UserID || s.MediaID != o.MediaID {
+		if slotOf(s.Mode) == slot && (s.UserID != o.UserID || s.MediaID != o.MediaID) {
+			n++
+		}
+	}
+	return n
+}
+
+// countLocked spočítá běžící převody druhu slot.
+func (m *Manager) countLocked(slot int) int {
+	n := 0
+	for _, s := range m.sessions {
+		if slotOf(s.Mode) == slot {
 			n++
 		}
 	}

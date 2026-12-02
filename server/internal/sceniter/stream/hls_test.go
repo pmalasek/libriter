@@ -36,7 +36,7 @@ func TestManagerModes(t *testing.T) {
 
 	for _, mode := range []string{ModeRemux, ModeTranscodeAudio, ModeTranscode} {
 		t.Run(mode, func(t *testing.T) {
-			m := NewManager(t.TempDir(), 1, time.Minute)
+			m := NewManager(t.TempDir(), 1, 1, time.Minute)
 			m.Start(ctx)
 			user := uuid.New()
 			s, err := m.Open(Options{UserID: user, MediaID: uuid.New(), Path: src, Mode: mode, Duration: 8})
@@ -79,7 +79,7 @@ func TestManagerModes(t *testing.T) {
 
 func TestManagerReapsIdle(t *testing.T) {
 	src := testVideo(t)
-	m := NewManager(t.TempDir(), 2, time.Millisecond)
+	m := NewManager(t.TempDir(), 2, 2, time.Millisecond)
 	s, err := m.Open(Options{UserID: uuid.New(), MediaID: uuid.New(), Path: src, Mode: ModeRemux})
 	if err != nil {
 		t.Fatal(err)
@@ -98,7 +98,7 @@ func TestManagerReapsIdle(t *testing.T) {
 // převod udržet, jinak ho úklid smaže a přehrávání se po pár minutách zastaví.
 func TestManagerKeepAlive(t *testing.T) {
 	src := testVideo(t)
-	m := NewManager(t.TempDir(), 1, time.Minute)
+	m := NewManager(t.TempDir(), 1, 1, time.Minute)
 	user, media := uuid.New(), uuid.New()
 	s, err := m.Open(Options{UserID: user, MediaID: media, Path: src, Mode: ModeRemux})
 	if err != nil {
@@ -172,7 +172,7 @@ func TestManagerStartAudioSync(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	m := NewManager(t.TempDir(), 1, time.Minute)
+	m := NewManager(t.TempDir(), 1, 1, time.Minute)
 	m.Start(ctx)
 	s, err := m.Open(Options{UserID: uuid.New(), MediaID: uuid.New(), Path: src, Mode: ModeTranscodeAudio, Duration: 20, Start: 9})
 	if err != nil {
@@ -218,7 +218,7 @@ func TestManagerStart(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
-	m := NewManager(t.TempDir(), 2, time.Minute)
+	m := NewManager(t.TempDir(), 2, 2, time.Minute)
 	m.Start(ctx)
 	user, media := uuid.New(), uuid.New()
 

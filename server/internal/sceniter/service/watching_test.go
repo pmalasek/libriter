@@ -208,3 +208,45 @@ func TestWatchingUserDetailValidation(t *testing.T) {
 		t.Errorf("prázdná historie: %+v, %v", detail, err)
 	}
 }
+
+// Administrace převodů ukazuje, kdo a co převádí: titul souboru (film, nebo
+// seriál s dílem) a účet podle ID.
+func TestMediaTitlesAndUsersForTranscodes(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	movieID, movieMedia := e.movie(t, "Pelíšky")
+	episodeID := e.episode(t, "Docent", 1, 2)
+	var episodeMedia uuid.UUID
+	if err := e.conn.QueryRow(`SELECT id FROM sc_media_files WHERE episode_id = ?1`, episodeID).Scan(&episodeMedia); err != nil {
+		t.Fatal(err)
+	}
+	gone := uuid.New()
+
+	titles, err := e.store.MediaTitles(ctx, []uuid.UUID{movieMedia, episodeMedia, gone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(titles) != 2 {
+		t.Fatalf("tituly %+v, chci 2 (smazaný soubor chybí)", titles)
+	}
+	mv := titles[movieMedia]
+	if mv.MovieID == nil || *mv.MovieID != movieID || mv.MovieTitle == nil || *mv.MovieTitle != "Pelíšky" || mv.EpisodeID != nil {
+		t.Errorf("film: %+v", mv)
+	}
+	ep := titles[episodeMedia]
+	if ep.EpisodeID == nil || *ep.EpisodeID != episodeID || ep.ShowTitle == nil || *ep.ShowTitle != "Docent" ||
+		ep.Season == nil || *ep.Season != 1 || ep.Episode == nil || *ep.Episode != 2 || ep.MovieID != nil {
+		t.Errorf("díl: %+v", ep)
+	}
+	if empty, err := e.store.MediaTitles(ctx, nil); err != nil || len(empty) != 0 {
+		t.Errorf("bez ID: %+v, %v", empty, err)
+	}
+
+	users, err := e.watching().Users(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if u, ok := users[e.userID]; !ok || u.DisplayName != "Divák" {
+		t.Errorf("uživatel %+v", users)
+	}
+}

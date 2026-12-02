@@ -33,7 +33,8 @@ Všechny proměnné:
 | `TMDB_API_KEY` | – | Výchozí klíč pluginu TMDB (v3 nebo čtecí token v4); klíč uložený v administraci má přednost. |
 | `PLUGIN_DIR` | `plugins/` vedle binárky, jinak `/usr/lib/mediater/plugins` | Pluginy metadat, viz [plugins.md](plugins.md). |
 | `TRANSCODE_ROOT` | dočasný adresář | Pracovní adresář převodů (balíček: `/var/cache/libriter/transcode`). |
-| `TRANSCODE_MAX_SESSIONS` | `2` | Kolik videí se smí převádět najednou. |
+| `TRANSCODE_MAX_SESSIONS` | `2` | Kolik videí se smí najednou plně převádět (převod obrazu, vytíží CPU). |
+| `TRANSCODE_MAX_LIGHT_SESSIONS` | `8` | Kolik přebalení a převodů samotného zvuku smí běžet najednou (obraz se jen kopíruje). Má vlastní strop, aby lehká přehrání neblokovala plný převod a naopak. |
 | `TRANSCODE_IDLE_SECONDS` | `60` | Převod, na který nikdo nesáhl, se ukončí a smaže. |
 | `TRANSCODE_MAX_HEIGHT` | `1080` | Strop výšky obrazu při plném převodu. |
 | `LIBRITER_HOST`, `SCENITER_HOST` | – | Hosty webů (čárkou oddělené). |
@@ -215,7 +216,8 @@ se čtvercovými pixely). Volba se uloží k filmu či seriálu a platí pro vš
 Titulky: textové vložené stopy i soubory vedle videa se převádějí do WebVTT;
 obrázkové (PGS, VobSub) zobrazit nejdou.
 
-Běžící převody vidí admin v **Administrace → Převody** a může je ukončit.
+Běžící převody vidí admin v **Administrace → Převody** – titul (film, nebo seriál
+s dílem), uživatele, režim a čas – a může je ukončit.
 
 Rozkoukanost se ukládá každých 10 s, při pauze a při odchodu ze stránky.
 Platí novější záznam (`recorded_at`), takže starší událost z jiného zařízení
@@ -492,7 +494,8 @@ a spárování televize.
 
 - Obrázkové titulky (PGS, VobSub) se nezobrazí.
 - Plný převod je softwarový (libx264, `veryfast`); na serveru bez GPU zvládne
-  jen několik současných převodů – proto `TRANSCODE_MAX_SESSIONS`.
+  jen několik současných převodů – proto `TRANSCODE_MAX_SESSIONS`. Přebalení
+  a převod zvuku se do něj nepočítají, mají vlastní `TRANSCODE_MAX_LIGHT_SESSIONS`.
 - Při přebalení (MKV → HLS) se seká jen na klíčových snímcích, segmenty proto
   nemají přesně 6 s; prohlížeče to zvládají.
 - Přihlášení je na každé doméně zvlášť (vlastní úložiště prohlížeče), účet je

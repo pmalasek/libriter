@@ -52,7 +52,7 @@ func newAspectEnv(t *testing.T) *aspectEnv {
 
 	h := handler.New(handler.Deps{
 		Store: store, Library: service.NewLibrary(store), Auth: auth,
-		HLS:     stream.NewManager(t.TempDir(), 1, time.Minute),
+		HLS:     stream.NewManager(t.TempDir(), 1, 1, time.Minute),
 		Scanner: scanner.New(t.TempDir(), store),
 	})
 	r := chi.NewRouter()
