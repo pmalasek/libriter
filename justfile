@@ -625,11 +625,11 @@ docker-deploy target:
     if [[ "$remote_ids" == "$local_id"$'\n/\n'"$local_id" ]]; then
       echo "Image mediater:$version už na $host je – přenos se přeskakuje."
     else
-      echo "Přenáším mediater:$version na $host…"
+      echo "Přenáším mediater:$version na ${host}…"
       docker save "mediater:$version" mediater:latest | gzip -1 | ssh "$host" 'sudo docker load'
     fi
 
-    echo "Restartuji $name…"
+    echo "Restartuji ${name}…"
     ssh "$host" "sudo sh -s -- $dir $name {{docker_keep_images}}" <<'EOF'
     set -eu
     dir=$1 name=$2 keep=$3
