@@ -2,7 +2,8 @@
 # =============================================================================
 #  Mediater (Libriter + Sceniter) – Docker image
 #
-#  docker build --build-arg MEDIATER_VERSION=$(git describe --tags --always) \
+#  docker build --platform linux/amd64 \
+#      --build-arg MEDIATER_VERSION=$(git describe --tags --always) \
 #      -t mediater:$(git describe --tags --always) .
 #
 #  Image obsahuje binárku /app/mediater (s vkompilovanými weby), pluginy
@@ -16,7 +17,9 @@ ARG MEDIATER_VERSION=dev
 # -----------------------------------------------------------------------------
 #  1. Weby (Libriter + Sceniter) → server/internal/{libriter,sceniter}/web/dist
 # -----------------------------------------------------------------------------
-FROM node:24-bookworm-slim AS web
+# Sestavuje se na architektuře stroje, kde build běží (výstup je jen JS/CSS) –
+# bez emulace, i když cílový image je pro jinou architekturu.
+FROM --platform=$BUILDPLATFORM node:24-bookworm-slim AS web
 WORKDIR /src
 
 # Nejdřív jen manifesty – vrstva s node_modules se znovu použije, dokud se
@@ -53,8 +56,11 @@ RUN mkdir -p server/internal/libriter/web/dist server/internal/sceniter/web/dist
 # -----------------------------------------------------------------------------
 #  2. Backend + pluginy metadat
 # -----------------------------------------------------------------------------
-FROM golang:1.26-bookworm AS go
+# Také nativně; Go křížově přeloží pro cílovou platformu (--platform).
+FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS go
 ARG MEDIATER_VERSION
+ARG TARGETOS
+ARG TARGETARCH
 WORKDIR /src/server
 
 COPY server/go.mod server/go.sum ./
@@ -64,7 +70,7 @@ COPY server/ ./
 COPY --from=web /src/server/internal/libriter/web/dist internal/libriter/web/dist
 COPY --from=web /src/server/internal/sceniter/web/dist internal/sceniter/web/dist
 
-ENV CGO_ENABLED=0 GOOS=linux GOARCH=amd64
+ENV CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH}
 RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
     set -eu; \
     ldflags="-s -w -X mediater/internal/core/version.Version=${MEDIATER_VERSION}"; \

@@ -585,6 +585,10 @@ docker_host := env("MEDIATER_DOCKER_HOST", "172.24.0.46")
 # na kterých běží demo a produkce).
 docker_keep_images := env("MEDIATER_KEEP_IMAGES", "2")
 
+# Architektura image = architektura serveru, ne stroje, kde se sestavuje
+# (na Macu s Apple Silicon by jinak vznikl image pro arm64).
+docker_platform := env("MEDIATER_DOCKER_PLATFORM", "linux/amd64")
+
 # Docker image mediater:<verze> + mediater:latest (verze: MEDIATER_VERSION, jinak `git describe`)
 docker-build:
     #!/usr/bin/env bash
@@ -592,7 +596,7 @@ docker-build:
     version="${MEDIATER_VERSION:-$(git describe --tags --always --dirty 2>/dev/null || echo dev)}"
     # --provenance=false: bez atestace má opakovaný build z cache stejné ID image,
     # takže docker-deploy pozná, že image na serveru už je, a kontejner nevyměňuje.
-    docker build --provenance=false --build-arg MEDIATER_VERSION="$version" \
+    docker build --provenance=false --platform "{{docker_platform}}" --build-arg MEDIATER_VERSION="$version" \
         -t "mediater:$version" -t mediater:latest .
     echo "Image: mediater:$version"
 
