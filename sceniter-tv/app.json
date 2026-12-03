@@ -2,7 +2,7 @@
   "expo": {
     "name": "Sceniter",
     "slug": "sceniter-tv",
-    "version": "1.2.0",
+    "version": "1.2.1",
     "scheme": "sceniter",
     "orientation": "default",
     "icon": "./assets/icon.png",
@@ -10,9 +10,10 @@
     "backgroundColor": "#0B1020",
     "primaryColor": "#1B3A8F",
     "ios": {
+      "icon": "./assets/ios-icon.png",
       "bundleIdentifier": "cz.sceniter.tv",
       "appleTeamId": "QL5UHGHK98",
-      "buildNumber": "13",
+      "buildNumber": "14",
       "supportsTablet": true,
       "infoPlist": {
         "ITSAppUsesNonExemptEncryption": false,
@@ -23,7 +24,7 @@
     },
     "android": {
       "package": "cz.sceniter.tv",
-      "versionCode": 13,
+      "versionCode": 14,
       "adaptiveIcon": {
         "backgroundColor": "#0B1020",
         "foregroundImage": "./assets/android-icon-foreground.png",

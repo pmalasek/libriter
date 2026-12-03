@@ -50,7 +50,8 @@ function render(name, w, h, body) {
   console.log(`  ${name} (${w}×${h})`)
 }
 
-// Ikona aplikace (Android TV launcher, iPhone, obecná ikona Expo).
+// Ikona aplikace (Android TV launcher, obecná ikona Expo) – zaoblená dlaždice
+// na průhledném pozadí.
 render('icon.png', 1024, 1024, markAt(0, 0, 1024))
 
 // Adaptivní ikona Androidu (launcher telefonu): systém si tvar ořízne sám,
@@ -59,15 +60,15 @@ render('icon.png', 1024, 1024, markAt(0, 0, 1024))
 const glyph = markInner.replace(/<rect[^>]*url\(#tile\)[^>]*\/>/, '')
 if (glyph === markInner) throw new Error('mark.svg: dlaždice (rect s url(#tile)) nenalezena')
 const ICON_GLYPH = 900 // symbol zabírá ~63 % plochy značky → ~55 % ikony
-const glyphAt = (body) =>
-  `<svg x="${(1024 - ICON_GLYPH) / 2}" y="${(1024 - ICON_GLYPH) / 2}" width="${ICON_GLYPH}" height="${ICON_GLYPH}" viewBox="0 0 32 32">${body}</svg>`
-render(
-  'android-icon-background.png',
-  1024,
-  1024,
-  `<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1B3A8F"/><stop offset="1" stop-color="#0B1020"/></linearGradient></defs>
-  <rect width="1024" height="1024" fill="url(#bg)"/>`,
-)
+const glyphAt = (body, size = ICON_GLYPH) =>
+  `<svg x="${(1024 - size) / 2}" y="${(1024 - size) / 2}" width="${size}" height="${size}" viewBox="0 0 32 32">${body}</svg>`
+const tileFill = `<defs><linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1B3A8F"/><stop offset="1" stop-color="#0B1020"/></linearGradient></defs>
+  <rect width="1024" height="1024" fill="url(#bg)"/>`
+render('android-icon-background.png', 1024, 1024, tileFill)
+// Ikona iPhonu a iPadu: iOS neumí průhlednost a rohy si zaobluje sám, proto
+// plný čtverec s gradientem až do krajů. Symbol je stejně velký vůči dlaždici
+// jako ve značce (dlaždice tam zabírá 30 z 32 jednotek).
+render('ios-icon.png', 1024, 1024, tileFill + glyphAt(glyph, (1024 * 32) / 30))
 render('android-icon-foreground.png', 1024, 1024, glyphAt(glyph))
 render('android-icon-monochrome.png', 1024, 1024, glyphAt(glyph.replaceAll('url(#m)', '#FFFFFF')))
 // Spouštěcí obrazovka – značka na průhledném pozadí, barvu dává app.json.
