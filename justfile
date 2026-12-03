@@ -470,14 +470,17 @@ phone-ipa method="app-store-connect": tv-version (tv-ios-release method "export"
 # Jedno číslo buildu i verze pro obě platformy; na Linuxu jen Android.
 # bump: patch|minor|major|build|none, bez něj se zeptá.
 #
+# destination: export (IPA do dist/) nebo upload (obě IPA rovnou do App Store
+# Connect; AAB zůstává v dist/, do Google Play se nahrává ručně).
+#
 # Zvýší verzi a sestaví AAB (TV i telefon) a IPA pro Apple TV i iPhone → sceniter-tv/dist/
-tv-release bump="":
+tv-release bump="" destination="export":
     #!/usr/bin/env bash
     set -euo pipefail
     LIBRITER_BUMP="{{bump}}" {{just_executable()}} tv-version
     recipes=(tv-android-release bundleRelease bundle/release/app-release.aab sceniter-tv.aab)
     if [ "$(uname)" = Darwin ]; then
-        recipes+=(tv-ios-release app-store-connect export tv tv-ios-release app-store-connect export phone)
+        recipes+=(tv-ios-release app-store-connect "{{destination}}" tv tv-ios-release app-store-connect "{{destination}}" phone)
     else
         echo "Apple TV a iPhone jde sestavit jen na macOS – vzniká jen AAB."
     fi
@@ -531,10 +534,20 @@ tv-ios-release method destination target: tv-deps (tv-ios-prebuild target)
     out="$PWD/dist"
     archive="$PWD/ios/build/Sceniter.xcarchive"
     mkdir -p "$out"
+    # Archiv s automatickým podpisem chce vývojový profil a ten Apple nevydá,
+    # dokud tým nemá registrované aspoň jedno zařízení té platformy. Apple TV
+    # mít nemusíme, proto se tvOS archivuje bez podpisu a podepíše se až export
+    # (distribuční profil zařízení nepotřebuje). Jde to jen proto, že aplikace
+    # nemá žádné entitlements – ty se do nepodepsaného archivu nedostanou.
+    if [ "{{target}}" = tv ]; then
+        signing=(CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY=)
+    else
+        signing=(CODE_SIGN_STYLE=Automatic)
+    fi
     xcodebuild -workspace ios/Sceniter.xcworkspace -scheme Sceniter \
         -configuration Release -destination "generic/platform=$platform" \
         -archivePath "$archive" -allowProvisioningUpdates \
-        DEVELOPMENT_TEAM="$team" CODE_SIGN_STYLE=Automatic archive
+        DEVELOPMENT_TEAM="$team" "${signing[@]}" archive
     tmp="$(mktemp -d)"
     opts="$tmp/ExportOptions.plist"
     cat > "$opts" <<EOF
