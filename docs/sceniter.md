@@ -37,6 +37,11 @@ Všechny proměnné:
 | `TRANSCODE_MAX_LIGHT_SESSIONS` | `8` | Kolik přebalení a převodů samotného zvuku smí běžet najednou (obraz se jen kopíruje). Má vlastní strop, aby lehká přehrání neblokovala plný převod a naopak. |
 | `TRANSCODE_IDLE_SECONDS` | `60` | Převod, na který nikdo nesáhl, se ukončí a smaže. |
 | `TRANSCODE_MAX_HEIGHT` | `1080` | Strop výšky obrazu při plném převodu. |
+| `OPTIMIZE_ENABLED` | `false` | Fronta trvalých převodů do cílového formátu, viz [Optimalizace knihovny](#optimalizace-knihovny). Vypnutá fronta úlohy přijme, ale nespustí. |
+| `OPTIMIZE_WINDOW` | `00:00-06:00` | Kdy smí fronta převádět (místní čas, `HH:MM-HH:MM`, může přes půlnoc). Mimo okno se běžící převod pozastaví. |
+| `OPTIMIZE_NICE` | `19` | Priorita procesu FFmpeg fronty (`nice`). |
+| `OPTIMIZE_THREADS` | `0` | Vlákna x264 pro frontu; `0` = automaticky. |
+| `OPTIMIZE_MAX_LOAD` | `0` | Pozastavit frontu při zátěži (load average na jádro) nad touto hodnotou; `0` = nehlídat. |
 | `LIBRITER_HOST`, `SCENITER_HOST` | – | Hosty webů (čárkou oddělené). |
 | `DEFAULT_PRODUCT` | `libriter` | Web pro ostatní hosty (IP adresa, localhost). |
 
@@ -188,6 +193,10 @@ plugin TMDB nainstalovaný.
 
 ## Přehrávání
 
+Statistiky přehrávání a převod knihovny do formátu, který klienti přehrají
+přímo, popisuje [Optimalizace knihovny](#optimalizace-knihovny); postup a stav
+prací je v [plánu](sceniter-optimalizace-plan.md).
+
 Klient pošle svůj profil (`web` pro Chrome, Firefox a Edge, `safari` pro
 Safari, `tvos` pro Apple TV, `androidtv` pro Google TV) a server zvolí
 nejlevnější režim:
@@ -210,6 +219,15 @@ playlistu a čas skutečného začátku si přečte z `#EXT-X-SESSION-DATA`
 prohlížeči selže, přehrávač sám zkusí přebalení a pak plný převod.
 
 Zvukové stopy se přepínají v přehrávači (nový převod od stejného místa).
+Bez ruční volby server vybere stopu takto: preferovaný jazyk (poslední ručně
+zvolený jazyk zvuku na zařízení, jinak jazyk výchozí stopy), v něm nejlepší
+stopa, kterou klient umí – kvůli 5.1 nikdy nepřepne dabing na jiný jazyk.
+Komentáře a audiopopis přeskočí. **Zvuk 5.1** dostanou Apple TV (pokud
+v Nastavení není *Vynutit stereo*) a Google TV se zapnutým prostorovým zvukem:
+podporovaná 5.1 stopa (AC3, E-AC3, AAC) se kopíruje i při plném převodu
+obrazu, DTS se pro ně převede na AC3 5.1 640 kb/s. Web a telefony dostávají
+AAC stereo. Když přehrání s 5.1 selže, přehrávač nejdřív zkusí stereo
+(důvod `audio_fallback` ve statistikách) a teprve pak dražší režim.
 Poměr stran jde v přehrávači přepnout ručně (Automaticky / 4:3 / 16:9) pro
 soubory, které ho mají zapsaný špatně (např. 4:3 obraz uložený jako 768×432
 se čtvercovými pixely). Volba se uloží k filmu či seriálu a platí pro všechny.
@@ -245,8 +263,100 @@ zavřené administraci, zpravidla jednou za minutu. Historie začíná nasazení
 této verze. Neúplné intervaly obsahují průměr jen z dostupných měření.
 
 Na `/admin/transcode` je u každého titulu vidět přebalení, převod samotného
-zvuku nebo převod obrazu, včetně vybrané zvukové stopy a cílových formátů.
+zvuku nebo převod obrazu, včetně vybrané zvukové stopy a cílových formátů
+(i výstupního zvuku, např. „AC-3 5.1 · 640 kb/s“).
 Stav „Hotovo“ znamená, že FFmpeg doběhl, ale přehrávač může dál číst segmenty.
+
+## Optimalizace knihovny
+
+Cíl: aby co nejvíc souborů hrály všechny klienty přímo nebo jen přebalením
+a server nemusel převádět za běhu.
+
+### Statistiky přehrávání
+
+Klienti posílají s každou pozicí (`PUT /progress`, `/progress/sync`) ID
+přehrání, druh klienta (`web_chrome`, `web_edge`, `web_firefox`, `web_safari`,
+`google_tv`, `android`, `apple_tv`, `ios`…), verzi, režim, důvod změny režimu
+a stopu. Server přičte uznané sekundy právě jednou (`sc_playback`,
+`sc_playback_seconds`) po dnech UTC, souboru a jeho verzi (velikost + mtime).
+Chyby před první sekundou hlásí přehrávač zvlášť (`POST /playback/error`).
+Starší klienti bez těchto polí se počítají jako `unknown`. Přehled je
+v **Administrace → Sledování → Zařízení**: hodiny a podíl režimů podle
+klienta, rozhodnutí serveru × přechod na dražší režim po chybě a soubory,
+které server nejčastěji převádí. Data přibývají od nasazení, zpětně se
+nedopočítávají.
+
+### Cílový formát
+
+| Vrstva | Hodnota |
+|---|---|
+| Kontejner | MP4, `+faststart` |
+| Obraz | H.264 High, 8 bitů, `yuv420p`, x264 `slow`, CRF 21 film / 23 díl; nejvýš 1280×720 film / 640×360 díl, nikdy nezvětšovat, čtvercové pixely, prokládaný obraz `bwdif` |
+| Zvuk | první a výchozí AAC stereo (160 kb/s film / 128 kb/s díl) pro každý jazyk; původní AC3 / E-AC3 / AAC 5.1 beze změny jako další stopa, DTS → AC3 5.1 640 kb/s |
+| Titulky | vložené textové (SRT, WebVTT) a externí `.srt` / `.vtt` vedle videa → do MP4 jako `mov_text`; ASS/SSA → vyjmout vedle videa jako `Film.<jazyk>.ass`; obrázkové PGS/VobSub → k ruční kontrole, soubor zůstane MKV |
+| Ostatní | kapitoly, jazyky, názvy stop, příznaky výchozí / vynucené |
+
+Zásah je vždy nejmenší možný: vyhovující soubor zůstane, kvůli obalu, zvuku
+nebo titulkům se jen přebalí (obraz se kopíruje), obraz se překóduje jen při
+nekompatibilním kodeku (Xvid, MPEG-2, 10bit…) nebo rozměrech nad cílem.
+HEVC v cílové velikosti se nepřevádí automaticky (H.264 by soubor zvětšil),
+seznam ukáže dopad na web. HDR, 7.1 / Atmos, obrázkové titulky a soubory bez
+údajů z ffprobe jsou k ruční kontrole.
+
+### Stránka Optimalizace
+
+**Administrace → Optimalizace** (`/admin/optimization`) má tři pohledy:
+
+- **Doporučení** – soubory s důvodem, navrženým výstupem, režimem přehrávání
+  pro jednotlivé klienty před a po převodu, minutami převodu za 90 dní
+  a velikostí. Cíl *Kompatibilita i místo* (výchozí), *Jen kompatibilita*
+  nebo *Jen úspora místa*; filtry knihovna, druh, doporučení, operace,
+  priorita, klient, 5.1 a hledání. Řazení: nejdřív soubory, které server
+  převádí nejvíc. Zaškrtnuté soubory nebo všechny podle filtru jde
+  **zařadit do fronty**; uloží se plán a profil platný v tu chvíli.
+  Soubory k ruční kontrole, bez potřeby převodu, už zařazené nebo ve složce
+  bez zápisu se přeskočí (souhrn ukáže proč).
+- **Fronta převodů** – stav fronty (zapnutá, okno, proč stojí), úlohy
+  s postupem, rychlostí, odhadem dokončení, velikostmi a chybou. Akce
+  pozastavit, pokračovat, zrušit, zkusit znovu, obnovit originál.
+- **Originály** – nahrazené originály s velikostmi a skutečně volným místem
+  v každé knihovně; obnovit, nebo ručně smazat (nevratné). Nic se nemaže samo.
+
+Tlačítko **Profily převodu** upraví cílové rozměry, CRF, rychlost x264
+a datový tok sterea pro filmy a díly, celkově nebo pro jednu knihovnu.
+Změna profilu nic nespustí, platí pro soubory zařazené později.
+
+### Fronta převodů
+
+Fronta (`sc_optimize_jobs`) převádí jeden soubor najednou s nízkou prioritou
+v okně `OPTIMIZE_WINDOW`. Pozastaví FFmpeg (SIGSTOP) mimo okno, při živém
+plném převodu pro přehrávání nebo při zátěži nad `OPTIMIZE_MAX_LOAD`.
+Postup úlohy:
+
+1. ověří, že se zdroj nezměnil (cesta, velikost, mtime) a do složky jde zapsat,
+2. převede do skryté pracovní složky `<knihovna>/.optimize/<úloha>` (stejný
+   souborový systém, skener ji přeskakuje); externí titulky nejdřív do UTF-8,
+3. ověří výstup: ffprobe (délka, stopy, jazyky, kanály, rozměry) a kontrolní
+   dekódování začátku a konce; při cíli *jen úspora* nesmí být výstup větší,
+4. počká, dokud se soubor přehrává,
+5. pod zámkem skeneru zapíše plán přesunů do úlohy, originál a vložené externí
+   titulky přesune do `<knihovna>/.originals/…`, výstup na místo
+   (`Film.mkv` → `Film.mp4`, kolize cílové cesty úlohu zastaví) a v jedné
+   transakci aktualizuje stávající řádek `sc_media_files` – ID souboru,
+   párování, rozkoukanost a historie zůstanou. Běžící HLS relace souboru
+   se ukončí.
+
+Po pádu serveru se před startem skeneru nedokončené výměny vrátí podle
+zapsaných kroků; rozpracované převody začnou znovu. Obnova originálu jde
+stejnou cestou: převedený soubor a vyjmuté titulky do koše `.trash`, originál
+zpět, soubor se znovu načte. Pozastavení běžící úlohy převod zahodí a po
+pokračování začne od začátku.
+
+Postup nasazení: nasadit s `OPTIMIZE_ENABLED=false` (statistiky, doporučení
+a 5.1 fungují hned), ověřit 5.1 na skutečné Google TV i Apple TV, pak
+zapnout frontu a převést pilotní desítky souborů. Návrat při potížích:
+`OPTIMIZE_ENABLED=false` a restart; nedokončené výměny se vrátí, originály
+zůstávají v `.originals`.
 
 ## API
 
@@ -263,14 +373,15 @@ Vše pod `/api/v1/sceniter`. Přehrávací cesty nesou streamovací token v adre
 | `GET /movies/{id}/similar`, `/shows/{id}/similar` | reader | Podobné tituly (stejná knihovna, společné žánry) |
 | `GET /people/{id}` | reader | Osoba a její filmy a seriály v knihovně |
 | `GET /genres`, `/search?q=` | reader | Žánry, hledání (tituly i osoby) |
-| `GET /media/{id}/playback?profile=&audio=&mode=&surround=` | reader | Rozhodnutí o přehrávání a adresy (`surround=1` povolí AC3/E-AC3 u `androidtv`) |
+| `GET /media/{id}/playback?profile=&audio=&mode=&surround=&stereo=&lang=` | reader | Rozhodnutí o přehrávání a adresy (`surround=1` povolí AC3/E-AC3 u `androidtv`, `stereo=1` vynutí stereo, `lang` = preferovaný jazyk zvuku) |
 | `GET /media/{id}/stream?t=` | token | Soubor tak, jak je (Range) |
-| `GET /media/{id}/hls/master.m3u8?t=&mode=&audio=` | token | Spustí převod, master playlist |
+| `GET /media/{id}/hls/master.m3u8?t=&mode=&audio=&aout=` | token | Spustí převod, master playlist (`aout` = výstupní zvuk `copy`/`aac`/`ac3`, adresu skládá `/playback`) |
 | `GET /hls/{session}/{file}?t=` | token | Media playlist, `init.mp4`, segmenty |
 | `DELETE /hls/{session}?t=`, `POST /hls/{session}/stop?t=` | token | Ukončí převod |
 | `GET /media/{id}/subtitles/{key}.vtt?t=` | token | Titulky ve WebVTT (`s<index>` / `x<uuid>`) |
 | `GET /images/{name}` | veřejné | Plakát nebo obrázek |
-| `GET /progress`, `PUT /progress` | reader | Rozkoukanost; 409 = na serveru je novější |
+| `GET /progress`, `PUT /progress` | reader | Rozkoukanost; 409 = na serveru je novější. Volitelně `play_id`, `client`, `client_version`, `mode`, `mode_reason`, `audio_index` pro statistiky |
+| `POST /playback/error` | reader | Chyba přehrávače (`play_id`, titul, soubor, klient, režim, kód) do statistik |
 | `POST /progress/sync` | reader | Dávka s `event_id` (offline klienti) |
 | `PUT /progress/{movie\|episode}/{id}/watched`, `DELETE /progress/…` | reader | Zhlédnuto / nezhlédnuto |
 | `GET /watchlist`, `PUT\|DELETE /watchlist/{movie\|show}/{id}` | reader | Seznam „chci vidět“ |
@@ -289,6 +400,12 @@ Vše pod `/api/v1/sceniter`. Přehrávací cesty nesou streamovací token v adre
 | `GET /admin/resources?period=live\|today\|week\|month\|year` | admin | Vytížení, pro dnešek volitelně `midnight` v unixových milisekundách |
 | `GET /admin/transcode`, `DELETE /admin/transcode/{session}` | admin | Převody, vstupní stopy a stav FFmpegu |
 | `GET /admin/watching` | admin | Přehled sledování po uživatelích: celkový čas, počet titulů, poslední sledování |
+| `GET /admin/playback-stats?days=30&library=` | admin | Statistiky přehrávání podle klienta a režimu, nejčastěji převáděné soubory |
+| `GET /admin/optimization?goal=&library=&kind=&action=&operation=&priority=&client=&surround=&q=&page=` | admin | Doporučení převodu s počty (jen čtení) |
+| `GET\|PUT /admin/optimization/profiles` | admin | Profily převodu; `PUT {kind, library_id?, show_id?, profile}`, `profile: null` přepis smaže |
+| `GET /admin/optimization/jobs`, `POST /admin/optimization/jobs?<filtry>` `{media_ids, all}` | admin | Fronta a její stav; zařazení vybraných nebo všech podle filtru (503 = fronta není k dispozici) |
+| `POST /admin/optimization/jobs/{id}/{pause\|resume\|cancel\|retry\|restore\|delete_original}` | admin | Akce nad úlohou (409 = v tomto stavu nejde) |
+| `GET /admin/optimization/originals` | admin | Uložené originály a volné místo po knihovnách |
 | `GET /admin/watching/{userId}?days=90` | admin | Sledování jednoho uživatele po dnech: titul (u epizody seriál, řada a díl), sekundy, první a poslední čas |
 
 Poměr stran nastavený uživatelem se ukládá zvlášť pro každého
@@ -401,7 +518,9 @@ aplikace sama z WebVTT (AVPlayer externí titulky k přímo přehrávanému soub
 neumí), takže vypadají na obou platformách stejně. Na Android TV lze v
 Nastavení zapnout **Prostorový zvuk (AC3 / E-AC3)** (výchozí vypnuto), který
 pošle `surround=1` a pustí Dolby Digital 5.1 přímo do TV či receiveru bez
-převodu na stereo.
+převodu na stereo. Apple TV bere 5.1 automaticky; v Nastavení jde **vynutit
+stereo** (sestava bez Dolby). iPhone a iPad dostávají vždy stereo. Ručně
+zvolený jazyk zvuku si aplikace pamatuje a posílá ho jako `lang`.
 
 ## Nasazení na helpdesk24.works
 
@@ -521,6 +640,12 @@ a spárování televize.
 ## Omezení
 
 - Obrázkové titulky (PGS, VobSub) se nezobrazí.
+- Převedený soubor má stereo jako první stopu a 5.1 jako druhou; TV s 5.1
+  si druhou stopu neumí vybrat při přímém přehrání, proto ji dostane
+  přebalením (`-c copy`, nízká zátěž).
+- Odhad velikosti po překódování obrazu není („neznámé“); odhad z krátkých
+  vzorků zatím chybí.
+- Pozastavená běžící úloha fronty začne po pokračování od začátku.
 - Plný převod je softwarový (libx264, `veryfast`); na serveru bez GPU zvládne
   jen několik současných převodů – proto `TRANSCODE_MAX_SESSIONS`. Přebalení
   a převod zvuku se do něj nepočítají, mají vlastní `TRANSCODE_MAX_LIGHT_SESSIONS`.
