@@ -57,7 +57,7 @@ RUN mkdir -p server/internal/libriter/web/dist server/internal/sceniter/web/dist
 #  2. Backend + pluginy metadat
 # -----------------------------------------------------------------------------
 # Také nativně; Go křížově přeloží pro cílovou platformu (--platform).
-FROM --platform=$BUILDPLATFORM golang:1.26-bookworm AS go
+FROM --platform=$BUILDPLATFORM golang:1.27-bookworm AS go
 ARG MEDIATER_VERSION
 ARG TARGETOS
 ARG TARGETARCH

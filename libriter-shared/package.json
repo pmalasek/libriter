@@ -14,10 +14,10 @@
   },
   "devDependencies": {
     "tsx": "^4.23.15",
-    "typescript": "~6.0.2"
+    "typescript": "~6.0.3"
   },
   "dependencies": {
-    "i18next": "^26.4.2",
+    "i18next": "^27.2.12",
     "core-shared": "*"
   }
 }
