@@ -204,7 +204,7 @@ playlist s celou délkou filmu: přehrávač zná délku a skok dopředu restart
 převod od zvoleného místa. U přebalení a převodu zvuku playlist během převodu
 roste a přibývá rychlostí čtení disku (celý film obvykle za desítky sekund).
 Skok mimo už převedenou část (i pokračování v rozkoukaném) spustí převod znovu
-od klíčového snímku před cílem: TV klient pošle `start=` v adrese master
+od klíčového snímku před cílem: klient (web i TV) pošle `start=` v adrese master
 playlistu a čas skutečného začátku si přečte z `#EXT-X-SESSION-DATA`
 `cz.sceniter.start` (nula časové osy nového playlistu). Když přímé přehrání v
 prohlížeči selže, přehrávač sám zkusí přebalení a pak plný převod.

@@ -260,13 +260,20 @@ func TestManagerStart(t *testing.T) {
 		time.Sleep(100 * time.Millisecond)
 	}
 
-	// Plný převod skáče po segmentech sám – start se u něj nepoužije.
-	tr, err := m.Open(Options{UserID: user, MediaID: media, Path: src, Mode: ModeTranscode, Duration: 8, Start: 4.5})
+	// Plný převod má vždy playlist od 0 (tr.Start == 0), ale při zadaném startu
+	// spustí ffmpeg rovnou od cílového segmentu.
+	tr, err := m.Open(Options{UserID: user, MediaID: media, Path: src, Mode: ModeTranscode, Duration: 8, Start: 6.5})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if tr.Start != 0 {
 		t.Fatalf("plný převod se startem %v", tr.Start)
+	}
+	if _, err := tr.WaitFile(ctx, "seg_00001.m4s", 30*time.Second); err != nil {
+		t.Fatalf("plný převod od segmentu 1: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(tr.Dir(), "seg_00000.m4s")); !os.IsNotExist(err) {
+		t.Fatal("plný převod zbytečně vyrobil segment 0")
 	}
 }
 

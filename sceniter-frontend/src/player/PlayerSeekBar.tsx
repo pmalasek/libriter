@@ -13,12 +13,15 @@ export function PlayerSeekBar({
   position,
   duration,
   available,
+  readyFrom = 0,
   onSeek,
   onScrubChange,
 }: {
   position: number
   duration: number
   available: number
+  /** Začátek už hotové části videa (nenulový při přebalení od místa skoku). */
+  readyFrom?: number
   onSeek: (sec: number) => void
   onScrubChange: (active: boolean) => void
 }) {
@@ -26,7 +29,8 @@ export function PlayerSeekBar({
   const [scrub, setScrub] = useState<number | null>(null)
   const length = Math.max(duration, 1)
   const shown = Math.min(scrub ?? position, length)
-  const availablePct = duration > 0 ? Math.min(100, (available / duration) * 100) : 0
+  const readyEndPct = duration > 0 ? Math.min(100, (available / duration) * 100) : 0
+  const readyStartPct = duration > 0 ? Math.min(readyEndPct, (readyFrom / duration) * 100) : 0
 
   return (
     <div>
@@ -52,7 +56,10 @@ export function PlayerSeekBar({
         className="group relative flex h-11 w-full cursor-pointer touch-none items-center select-none data-disabled:opacity-50"
       >
         <SliderPrimitive.Track className="relative h-1.5 grow overflow-hidden rounded-full bg-white/25 transition-[height] group-hover:h-2">
-          <div className="absolute inset-y-0 left-0 bg-white/35" style={{ width: `${availablePct}%` }} />
+          <div
+            className="absolute inset-y-0 bg-white/35"
+            style={{ left: `${readyStartPct}%`, width: `${readyEndPct - readyStartPct}%` }}
+          />
           <SliderPrimitive.Range className="bg-brand-gradient absolute h-full" />
         </SliderPrimitive.Track>
         <SliderPrimitive.Thumb

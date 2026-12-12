@@ -196,7 +196,14 @@ func (m *Manager) Open(o Options) (*Session, error) {
 	if o.Mode != ModeRemux && o.Mode != ModeTranscodeAudio && o.Mode != ModeTranscode {
 		return nil, fmt.Errorf("neznámý režim %q", o.Mode)
 	}
+	initialSeg := 0
 	if o.Mode == ModeTranscode {
+		// Syntetický VOD playlist vždy začíná na 0 (s.Start == 0), ale první
+		// ffmpeg může vyjet rovnou od cílového segmentu, ať nepřevádí začátek
+		// filmu, který přehrávač při pokračování hned přeskočí.
+		if o.Start > 0 {
+			initialSeg = int(o.Start) / segmentSeconds
+		}
 		o.Start = 0
 	}
 	key := sessionKey(o)
@@ -255,7 +262,7 @@ func (m *Manager) Open(o Options) (*Session, error) {
 	if err := os.MkdirAll(s.dir, 0o755); err != nil {
 		return nil, fmt.Errorf("pracovní adresář převodu: %w", err)
 	}
-	if err := m.launch(s, 0); err != nil {
+	if err := m.launch(s, initialSeg); err != nil {
 		_ = os.RemoveAll(s.dir)
 		return nil, err
 	}

@@ -20,13 +20,18 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   escalateMode,
+  hlsPlaylistInfo,
   keepaliveUrl,
   languageName,
+  masterStart,
   setAspectRatio,
+  shiftVtt,
   shouldSeekTo,
   stopUrlFromVariant,
   trackLabel,
+  variantUrlFromMaster,
   WatchMeter,
+  withStart,
   KEEPALIVE_MS,
   NEXT_COUNTDOWN,
   RESUME_AHEAD,
@@ -107,6 +112,10 @@ export function VideoPlayer({
   // Čeká se, až bude místo, odkud se pokračuje, k dispozici (rostoucí
   // playlist přebalení).
   const [resuming, setResuming] = useState(false)
+  const [currentTime, setCurrentTime] = useState(startAt ?? 0)
+  const [videoDuration, setVideoDuration] = useState(0)
+  const [available, setAvailable] = useState(0)
+  const [buffering, setBuffering] = useState(false)
   const [chrome, setChrome] = useState(true)
   const [countdown, setCountdown] = useState<number | null>(null)
 
@@ -127,6 +136,16 @@ export function VideoPlayer({
   const videoRef = useRef<HTMLVideoElement>(null)
   const containerRef = useRef<HTMLDivElement>(null)
   const seekTo = useRef<number | undefined>(startAt)
+  // Poslední známý čas v souboru (s) – pro ukládání i při přepínání zdroje.
+  const timeRef = useRef(startAt ?? 0)
+  // Čas (s), od kterého běží aktuální HLS přebalení: 0 přehrávače = offset v souboru.
+  const offsetRef = useRef(0)
+  const [offset, setOffset] = useState(0)
+  // Skok mimo hotovou část přebalení spustí na serveru nový převod od cíle.
+  const [seekGen, setSeekGen] = useState(0)
+  const seekingRef = useRef(false)
+  // Během přepínání zdroje se události ze starého videa ignorují.
+  const switchingRef = useRef(false)
   // Dokud se poprvé nerozehrálo, neukládat – převzatá pozice s čerstvým
   // časem by přepsala novější, zapsanou mezitím z jiného zařízení.
   const started = useRef(false)
@@ -138,17 +157,19 @@ export function VideoPlayer({
     pbRef.current = pb
   }, [pb])
 
+  const currentPosition = useCallback(() => seekTo.current ?? (timeRef.current > 0 ? timeRef.current : undefined), [])
+
   // ---- ukládání pozice ----
 
   const save = useCallback(
     (opts: { keepalive?: boolean; completed?: boolean } = {}): Promise<void> => {
       const video = videoRef.current
       const current = pbRef.current
-      if (!video || !current || !Number.isFinite(video.currentTime)) return Promise.resolve()
+      if (!video || !current) return Promise.resolve()
       if (!started.current && !opts.completed) return Promise.resolve()
       const secs = meter.current.take()
       lastSave.current = Date.now()
-      const duration = current.duration_sec || (Number.isFinite(video.duration) ? video.duration : undefined)
+      const duration = current.duration_sec || (Number.isFinite(video.duration) ? offsetRef.current + video.duration : undefined)
       return saveProgress(
         {
           movie_id: movieId,
@@ -156,7 +177,7 @@ export function VideoPlayer({
           media_id: mediaId,
           // Dokud se na uloženou pozici neskočilo, video stojí na začátku –
           // uložila by se nula místo místa, kde divák skončil.
-          position_sec: Math.max(0, seekTo.current ?? video.currentTime),
+          position_sec: Math.max(0, seekTo.current ?? timeRef.current),
           duration_sec: duration,
           watched_seconds: secs,
           completed: opts.completed,
@@ -190,9 +211,9 @@ export function VideoPlayer({
   // převod, pokračuje se od aktuální pozice.
   const refetchPlayback = playback.refetch
   const restart = useCallback(() => {
-    seekTo.current = videoRef.current?.currentTime || seekTo.current
+    seekTo.current = currentPosition()
     void refetchPlayback()
-  }, [refetchPlayback])
+  }, [currentPosition, refetchPlayback])
 
   const escalate = useCallback(
     (from: PlaybackMode) => {
@@ -201,11 +222,22 @@ export function VideoPlayer({
         setFailure(t('video.player.failed'))
         return
       }
-      seekTo.current = videoRef.current?.currentTime || seekTo.current
+      seekTo.current = currentPosition()
       setMode(nextMode)
     },
-    [t],
+    [currentPosition, t],
   )
+
+  const syncTimes = useCallback(() => {
+    const video = videoRef.current
+    if (!video || switchingRef.current) return
+    const movieTime = offsetRef.current + video.currentTime
+    timeRef.current = movieTime
+    setCurrentTime(movieTime)
+    setVideoDuration(Number.isFinite(video.duration) ? offsetRef.current + video.duration : 0)
+    const end = seekableEnd(video)
+    setAvailable(end > 0 ? offsetRef.current + end : 0)
+  }, [])
 
   useEffect(() => {
     const video = videoRef.current
@@ -213,112 +245,181 @@ export function VideoPlayer({
     let hls: HlsInstance | undefined
     let cancelled = false
     let stopUrl: string | undefined
+    let keepalive: number | undefined
     let resumeTimer: number | undefined
+    const ac = new AbortController()
+    const explicitSeek = seekingRef.current
+    const at = seekTo.current
+    const wantSeek =
+      at !== undefined && at > 0 && (explicitSeek ? at < (pb.duration_sec ?? Infinity) - 1 : shouldSeekTo(at, pb.duration_sec))
+    if (!wantSeek) seekTo.current = undefined
+    const growing = pb.hls && pb.mode !== 'transcode'
+    const useHlsJs = pb.hls && !(profile === 'safari' && hasNativeHls(video))
+
+    switchingRef.current = true
     setFailure(null)
-    setResuming(false)
+    setBuffering(true)
+    setResuming(wantSeek && !explicitSeek)
+    setAvailable(0)
 
     const play = () => {
       void video.play().catch(() => {
         // Automatické přehrání může prohlížeč zakázat – uživatel klikne sám.
       })
     }
+    let localTarget = wantSeek ? at : 0
     const onMeta = () => {
-      const at = seekTo.current
-      if (!shouldSeekTo(at, pb.duration_sec)) {
-        seekTo.current = undefined
-        started.current = true
-        play()
-        return
+      if (cancelled) return
+      if (wantSeek && Math.abs(video.currentTime - localTarget) > 0.5) {
+        video.currentTime = localTarget
       }
-      // Přebalení a převod zvuku servírují playlist, který teprve roste:
-      // skok za jeho konec by prohlížeč usekl na konec už hotové části.
-      // Počká se proto, až převod k místu dojede (kopírování je rychlé).
-      const seekWhenReady = () => {
-        if (cancelled) return
-        if (seekableEnd(video) < at + RESUME_AHEAD) {
-          setResuming(true)
-          resumeTimer = window.setTimeout(seekWhenReady, 500)
-          return
-        }
-        video.currentTime = at
-        seekTo.current = undefined
-        started.current = true
-        setResuming(false)
-        play()
-      }
-      seekWhenReady()
+      seekTo.current = undefined
+      seekingRef.current = false
+      started.current = true
+      switchingRef.current = false
+      setResuming(false)
+      if (video.readyState >= 3) setBuffering(false)
+      syncTimes()
+      play()
     }
     const onError = () => {
       if (cancelled || hls) return
       escalate(pb.mode)
     }
-    video.addEventListener('loadedmetadata', onMeta, { once: true })
-    video.addEventListener('error', onError)
 
-    // S plným bufferem nebo v pauze přehrávač segmenty nežádá a server by
-    // převod po době nečinnosti smazal – proto pravidelný keepalive.
-    let keepalive: number | undefined
-    if (pb.hls) {
-      const keepUrl = keepaliveUrl(pb.url)
-      keepalive = window.setInterval(() => {
-        void fetch(keepUrl, { method: 'POST' })
-          .then((res) => {
-            if (res.status === 404 && !cancelled) restart()
+    const attach = (srcUrl: string) => {
+      if (cancelled) return
+      video.addEventListener('loadedmetadata', onMeta, { once: true })
+      video.addEventListener('error', onError)
+      if (useHlsJs) {
+        void import('hls.js').then(({ default: Hls }) => {
+          if (cancelled) return
+          if (!Hls.isSupported()) {
+            video.src = srcUrl
+            return
+          }
+          // Rostoucí playlist (EVENT bez ENDLIST) bere hls.js jako živé vysílání
+          // a začal by u jeho konce – startPosition ho drží na cílovém místě.
+          const h = new Hls({ maxBufferLength: 30, backBufferLength: 90, manifestLoadingMaxRetry: 2, startPosition: localTarget })
+          hls = h
+          let mediaRecovered = false
+          let restarted = false
+          h.on(Hls.Events.MANIFEST_PARSED, () => {
+            stopUrl = stopUrl ?? stopUrlFromVariant(h.levels[0]?.uri)
           })
-          .catch(() => {
-            // Výpadek sítě – zkusí se při dalším tiku.
+          h.on(Hls.Events.ERROR, (_e, data) => {
+            if (!data.fatal) return
+            const status = data.response?.code
+            if (status === 503 && data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR) {
+              setFailure(t('video.player.busy'))
+              return
+            }
+            if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !mediaRecovered) {
+              mediaRecovered = true
+              h.recoverMediaError()
+              return
+            }
+            if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
+              escalate(pb.mode)
+              return
+            }
+            if (status === 404 && !restarted) {
+              restarted = true
+              restart()
+              return
+            }
+            setFailure(t('video.player.failed'))
           })
-      }, KEEPALIVE_MS)
+          h.loadSource(srcUrl)
+          h.attachMedia(video)
+        })
+      } else {
+        video.src = srcUrl
+      }
     }
 
-    if (pb.hls && !(profile === 'safari' && hasNativeHls(video))) {
-      void import('hls.js').then(({ default: Hls }) => {
-        if (cancelled) return
-        if (!Hls.isSupported()) {
-          video.src = pb.url
-          return
-        }
-        // Rostoucí playlist (EVENT bez ENDLIST) bere hls.js jako živé vysílání
-        // a začal by u jeho konce – startPosition 0 ho drží na začátku.
-        const h = new Hls({ maxBufferLength: 30, backBufferLength: 90, manifestLoadingMaxRetry: 2, startPosition: 0 })
-        hls = h
-        let mediaRecovered = false
-        let restarted = false
-        h.on(Hls.Events.MANIFEST_PARSED, () => {
-          stopUrl = stopUrlFromVariant(h.levels[0]?.uri)
-        })
-        h.on(Hls.Events.ERROR, (_e, data) => {
-          if (!data.fatal) return
-          const status = data.response?.code
-          if (status === 503 && data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR) {
+    if (!pb.hls) {
+      offsetRef.current = 0
+      setOffset(0)
+      attach(pb.url)
+    } else {
+      // Přebalení a převod zvuku spustí server rovnou od cílového místa (?start=),
+      // stejně tak plný převod pro hls.js (které rovnou žádá cílový segment).
+      const passStart = wantSeek && (growing || useHlsJs)
+      const masterUrl = passStart ? withStart(pb.url, at) : pb.url
+      void (async () => {
+        try {
+          const res = await fetch(masterUrl, { signal: ac.signal })
+          if (cancelled) return
+          if (res.status === 503) {
             setFailure(t('video.player.busy'))
+            setResuming(false)
+            setBuffering(false)
             return
           }
-          if (data.type === Hls.ErrorTypes.MEDIA_ERROR && !mediaRecovered) {
-            mediaRecovered = true
-            h.recoverMediaError()
-            return
-          }
-          if (data.type === Hls.ErrorTypes.MEDIA_ERROR) {
-            escalate(pb.mode)
-            return
-          }
-          if (status === 404 && !restarted) {
-            restarted = true
+          if (res.status === 404) {
             restart()
             return
           }
-          setFailure(t('video.player.failed'))
-        })
-        h.loadSource(pb.url)
-        h.attachMedia(video)
-      })
-    } else {
-      video.src = pb.url
+          if (!res.ok) {
+            escalate(pb.mode)
+            return
+          }
+          const master = await res.text()
+          if (cancelled) return
+          const start = masterStart(master)
+          const variant = variantUrlFromMaster(master, masterUrl)
+          stopUrl = stopUrlFromVariant(variant)
+          offsetRef.current = start
+          setOffset(start)
+          localTarget = wantSeek ? Math.max(0, at - start) : 0
+
+          // S plným bufferem nebo v pauze přehrávač segmenty nežádá a server by
+          // převod po době nečinnosti smazal – proto pravidelný keepalive.
+          const keepUrl = keepaliveUrl(pb.url)
+          keepalive = window.setInterval(() => {
+            void fetch(keepUrl, { method: 'POST' })
+              .then((r) => {
+                if (r.status === 404 && !cancelled) restart()
+              })
+              .catch(() => {
+                // Výpadek sítě – zkusí se při dalším tiku.
+              })
+          }, KEEPALIVE_MS)
+
+          // U rostoucího playlistu (přebalení, převod zvuku) počkáme, než
+          // ffmpeg zapíše cílové místo s rezervou – pak přehrávač rovnou hraje.
+          if (growing && wantSeek && variant) {
+            while (!cancelled) {
+              const vres = await fetch(variant, { signal: ac.signal })
+              if (cancelled) return
+              if (vres.ok) {
+                const info = hlsPlaylistInfo(await vres.text())
+                if (info.ended || start + info.seconds >= at + RESUME_AHEAD) break
+              } else if (vres.status === 404) {
+                restart()
+                return
+              } else if (vres.status >= 500 && vres.status !== 503) {
+                escalate(pb.mode)
+                return
+              }
+              await new Promise<void>((resolve) => {
+                resumeTimer = window.setTimeout(resolve, 400)
+              })
+            }
+          }
+          if (cancelled) return
+          attach(masterUrl)
+        } catch {
+          if (cancelled || ac.signal.aborted) return
+          escalate(pb.mode)
+        }
+      })()
     }
 
     return () => {
       cancelled = true
+      ac.abort()
       window.clearInterval(keepalive)
       window.clearTimeout(resumeTimer)
       video.removeEventListener('loadedmetadata', onMeta)
@@ -330,10 +431,34 @@ export function VideoPlayer({
       video.load()
     }
     // Objekt rozhodnutí se mění jen s novým zdrojem (jiná stopa, režim nebo
-    // nový token po „Zkusit znovu“) – pak se video napojí znovu.
-  }, [pb, profile, escalate, restart, t])
+    // nový token po „Zkusit znovu“) a seekGen při skoku mimo hotovou část.
+  }, [pb, seekGen, profile, escalate, restart, syncTimes, t])
 
   // ---- titulky ----
+
+  // Když přebalení začíná na offset > 0, posuneme časy vybraných WebVTT
+  // titulků o -offset do místní časové osy <video>.
+  const selectedSub = pb?.subtitles.find((s) => s.key === subtitleKey)
+  const [shiftedSub, setShiftedSub] = useState<{ key: string; offset: number; url: string } | null>(null)
+  useEffect(() => {
+    if (!(offset > 0) || !selectedSub) return
+    const ac = new AbortController()
+    let blobUrl: string | undefined
+    void fetch(selectedSub.url, { signal: ac.signal })
+      .then((r) => (r.ok ? r.text() : Promise.reject(new Error(`subtitle ${r.status}`))))
+      .then((text) => {
+        if (ac.signal.aborted) return
+        blobUrl = URL.createObjectURL(new Blob([shiftVtt(text, offset)], { type: 'text/vtt;charset=utf-8' }))
+        setShiftedSub({ key: selectedSub.key, offset, url: blobUrl })
+      })
+      .catch(() => {
+        if (!ac.signal.aborted) setShiftedSub(null)
+      })
+    return () => {
+      ac.abort()
+      if (blobUrl) URL.revokeObjectURL(blobUrl)
+    }
+  }, [offset, selectedSub])
 
   useEffect(() => {
     const video = videoRef.current
@@ -341,15 +466,11 @@ export function VideoPlayer({
     for (const track of Array.from(video.textTracks)) {
       track.mode = track.id === subtitleKey ? 'showing' : 'disabled'
     }
-  }, [subtitleKey, pb?.url])
+  }, [subtitleKey, pb?.url, shiftedSub?.url])
 
   // ---- ovládání a stav ----
 
   const [paused, setPaused] = useState(true)
-  const [currentTime, setCurrentTime] = useState(0)
-  const [videoDuration, setVideoDuration] = useState(0)
-  const [available, setAvailable] = useState(0)
-  const [buffering, setBuffering] = useState(false)
   const [volume, setVolume] = useState(1)
   const [muted, setMuted] = useState(false)
   const [fullscreen, setFullscreen] = useState(false)
@@ -412,19 +533,11 @@ export function VideoPlayer({
     }
   }, [])
 
-  function syncTimes() {
-    const video = videoRef.current
-    if (!video) return
-    setCurrentTime(video.currentTime)
-    setVideoDuration(Number.isFinite(video.duration) ? video.duration : 0)
-    setAvailable(seekableEnd(video))
-  }
-
   function onTimeUpdate() {
     const video = videoRef.current
-    if (!video) return
+    if (!video || switchingRef.current) return
     syncTimes()
-    meter.current.tick(video.currentTime, !video.paused)
+    meter.current.tick(timeRef.current, !video.paused)
     if (Date.now() - lastSave.current > SAVE_INTERVAL_MS) void save()
   }
 
@@ -441,19 +554,40 @@ export function VideoPlayer({
   const seek = useCallback((sec: number) => {
     const video = videoRef.current
     if (!video) return
+    const cur = pbRef.current
     const end = seekableEnd(video)
-    const total = pbRef.current?.duration_sec || (Number.isFinite(video.duration) ? video.duration : end)
-    // U rostoucího playlistu jen do už hotové části (o kus dřív, ať se nezasekne).
-    const max = end < total - 2 ? Math.max(0, end - 1) : end
+    const readyEnd = end > 0 ? offsetRef.current + end : 0
+    const total = cur?.duration_sec || (Number.isFinite(video.duration) ? offsetRef.current + video.duration : readyEnd)
+    const max = total > 1 ? total - 1 : Math.max(0, total)
     const target = Math.min(Math.max(0, sec), max)
-    video.currentTime = target
+    meter.current.reset()
+    timeRef.current = target
     setCurrentTime(target)
+    const growing = Boolean(cur?.hls && cur.mode !== 'transcode')
+    const outsideReady =
+      growing &&
+      (target < offsetRef.current || (readyEnd < total - 2 && (readyEnd <= 0 || target > readyEnd - 2)))
+    if (outsideReady) {
+      // Skok mimo už hotovou část přebalení: převod na serveru znovu od cíle.
+      seekTo.current = target
+      seekingRef.current = true
+      switchingRef.current = true
+      video.pause()
+      setSeekGen((g) => g + 1)
+      return
+    }
+    if (switchingRef.current) {
+      seekTo.current = target
+      seekingRef.current = true
+      return
+    }
+    video.currentTime = Math.max(0, target - offsetRef.current)
   }, [])
 
   const skip = useCallback(
     (delta: number) => {
-      const video = videoRef.current
-      if (video) seek(video.currentTime + delta)
+      if (!videoRef.current) return
+      seek((seekTo.current ?? timeRef.current) + delta)
     },
     [seek],
   )
@@ -609,35 +743,57 @@ export function VideoPlayer({
         onLoadedMetadata={syncTimes}
         onSeeking={() => meter.current.reset()}
         onWaiting={() => setBuffering(true)}
-        onPlaying={() => setBuffering(false)}
-        onCanPlay={() => setBuffering(false)}
-        onSeeked={() => setBuffering(false)}
+        onPlaying={() => {
+          if (!switchingRef.current) setBuffering(false)
+        }}
+        onCanPlay={() => {
+          if (!switchingRef.current) setBuffering(false)
+        }}
+        onSeeked={() => {
+          if (!switchingRef.current) setBuffering(false)
+        }}
         onPlay={() => setPaused(false)}
         onVolumeChange={(e) => {
           setVolume(e.currentTarget.volume)
           setMuted(e.currentTarget.muted)
         }}
         onPause={() => {
+          if (switchingRef.current) return
           setPaused(true)
           void save()
           setChrome(true)
         }}
         onEnded={() => {
+          if (switchingRef.current) return
           setPaused(true)
           void save({ completed: true })
           if (next) setCountdown(NEXT_COUNTDOWN)
         }}
       >
-        {(pb?.subtitles ?? []).map((s) => (
-          <track
-            key={s.key + pb!.url}
-            id={s.key}
-            kind="subtitles"
-            src={s.url}
-            srcLang={s.language ?? undefined}
-            label={[languageName(s.language) ?? s.key, s.title, s.forced ? t('video.detail.forced') : null].filter(Boolean).join(' · ')}
-          />
-        ))}
+        {offset > 0
+          ? selectedSub && shiftedSub?.key === selectedSub.key && shiftedSub.offset === offset
+            ? (
+              <track
+                key={`${selectedSub.key}-${shiftedSub.url}`}
+                id={selectedSub.key}
+                kind="subtitles"
+                src={shiftedSub.url}
+                srcLang={selectedSub.language ?? undefined}
+                label={[languageName(selectedSub.language) ?? selectedSub.key, selectedSub.title, selectedSub.forced ? t('video.detail.forced') : null].filter(Boolean).join(' · ')}
+                default
+              />
+            )
+            : null
+          : (pb?.subtitles ?? []).map((s) => (
+              <track
+                key={s.key + pb!.url}
+                id={s.key}
+                kind="subtitles"
+                src={s.url}
+                srcLang={s.language ?? undefined}
+                label={[languageName(s.language) ?? s.key, s.title, s.forced ? t('video.detail.forced') : null].filter(Boolean).join(' · ')}
+              />
+            ))}
       </video>
 
       {/* Plocha pro gesta – pod lištami, nad videem. */}
@@ -708,7 +864,7 @@ export function VideoPlayer({
                 <DropdownMenuRadioGroup
                   value={String(pb?.audio_index ?? '')}
                   onValueChange={(v) => {
-                    seekTo.current = videoRef.current?.currentTime
+                    seekTo.current = currentPosition()
                     setAudio(Number(v))
                   }}
                 >
@@ -857,7 +1013,7 @@ export function VideoPlayer({
         )}
       >
         <div className={live}>
-          <PlayerSeekBar position={currentTime} duration={duration} available={available} onSeek={seek} onScrubChange={setScrubbing} />
+          <PlayerSeekBar position={currentTime} duration={duration} available={available} readyFrom={offset} onSeek={seek} onScrubChange={setScrubbing} />
         </div>
       </div>
 
@@ -868,7 +1024,7 @@ export function VideoPlayer({
             <Button
               onClick={() => {
                 setFailure(null)
-                seekTo.current = videoRef.current?.currentTime || seekTo.current
+                seekTo.current = currentPosition()
                 void playback.refetch()
               }}
             >

@@ -10,11 +10,51 @@ export interface Cue {
 }
 
 const TIME = /(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})/
+const CUE_TIMING = /^(\s*)(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})(\s*-->\s*)(?:(\d+):)?(\d{2}):(\d{2})[.,](\d{3})(.*)$/
 
 function parseTime(s: string): number | undefined {
   const m = TIME.exec(s)
   if (!m) return undefined
   return Number(m[1] ?? 0) * 3600 + Number(m[2]) * 60 + Number(m[3]) + Number(m[4]) / 1000
+}
+
+function formatVttTime(sec: number): string {
+  const totalMs = Math.max(0, Math.round(sec * 1000))
+  const ms = totalMs % 1000
+  const totalSec = Math.floor(totalMs / 1000)
+  const s = totalSec % 60
+  const m = Math.floor(totalSec / 60) % 60
+  const h = Math.floor(totalSec / 3600)
+  const pad2 = (n: number) => String(n).padStart(2, '0')
+  return `${pad2(h)}:${pad2(m)}:${pad2(s)}.${String(ms).padStart(3, '0')}`
+}
+
+/**
+ * Posune časování WebVTT titulků o `-offsetSec` (pro přebalení spuštěné od
+ * místa skoku, kde čas 0 přehrávače odpovídá `offsetSec` v souboru). Titulky
+ * končící před začátkem se zahodí, rozkročené přes začátek se oříznou na 0.
+ */
+export function shiftVtt(text: string, offsetSec: number): string {
+  if (!(offsetSec > 0)) return text
+  const blocks = text.replace(/\r\n?/g, '\n').split(/\n{2,}/)
+  const out: string[] = []
+  for (const block of blocks) {
+    const lines = block.split('\n')
+    const i = lines.findIndex((l) => l.includes('-->'))
+    if (i < 0) {
+      if (block.trim() !== '') out.push(block)
+      continue
+    }
+    const m = CUE_TIMING.exec(lines[i])
+    if (!m) continue
+    const start = Number(m[2] ?? 0) * 3600 + Number(m[3]) * 60 + Number(m[4]) + Number(m[5]) / 1000 - offsetSec
+    const end = Number(m[7] ?? 0) * 3600 + Number(m[8]) * 60 + Number(m[9]) + Number(m[10]) / 1000 - offsetSec
+    if (end <= 0.001) continue
+    const nextLines = [...lines]
+    nextLines[i] = `${m[1]}${formatVttTime(Math.max(0, start))}${m[6]}${formatVttTime(end)}${m[11]}`
+    out.push(nextLines.join('\n'))
+  }
+  return out.join('\n\n') + '\n'
 }
 
 const ENTITIES: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&nbsp;': ' ', '&lrm;': '', '&rlm;': '' }
