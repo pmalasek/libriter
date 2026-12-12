@@ -1,6 +1,7 @@
 import { HistoryIcon } from 'lucide-react'
 import { useTranslation } from 'react-i18next'
-import { Link } from 'react-router'
+import { Link, useSearchParams } from 'react-router'
+import { cn } from 'core-web/src/lib/utils'
 import { formatDateTime, formatDuration } from 'sceniter-shared'
 import { EmptyState } from 'core-web/src/components/EmptyState'
 import { ErrorState } from 'core-web/src/components/ErrorState'
@@ -8,6 +9,7 @@ import { LoadingList } from 'core-web/src/components/LoadingList'
 import { Button } from 'core-web/src/components/ui/button'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'core-web/src/components/ui/table'
 import { useAdminWatching } from '@/api/hooks'
+import { AdminPlaybackStats } from './AdminPlaybackStats'
 
 /** Doba sledování; nula by se jinak vypsala jako „neznámá délka“. */
 function watchedDuration(seconds: number): string {
@@ -20,11 +22,45 @@ export function WatchingSinceNote() {
   return <p className="text-sm text-muted-foreground">{t('video.admin.watching.sinceNote')}</p>
 }
 
+type WatchingTab = 'users' | 'devices'
+
+/** Sledování: karta Uživatelé (kdo co viděl) a Zařízení (na čem a jak se přehrává). */
+export function AdminWatchingPage() {
+  const { t } = useTranslation()
+  const [searchParams] = useSearchParams()
+  const tab: WatchingTab = searchParams.get('tab') === 'devices' ? 'devices' : 'users'
+  const tabs: { key: WatchingTab; to: string }[] = [
+    { key: 'users', to: '/admin/watching' },
+    { key: 'devices', to: '/admin/watching?tab=devices' },
+  ]
+  return (
+    <div className="space-y-4">
+      <nav className="inline-flex rounded-lg bg-muted p-1" aria-label={t('video.admin.nav.watching')}>
+        {tabs.map((item) => (
+          <Link
+            key={item.key}
+            to={item.to}
+            replace
+            aria-current={tab === item.key ? 'page' : undefined}
+            className={cn(
+              'rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors',
+              tab === item.key && 'bg-background text-foreground shadow-sm',
+            )}
+          >
+            {t(`video.admin.watching.tabs.${item.key}`)}
+          </Link>
+        ))}
+      </nav>
+      {tab === 'devices' ? <AdminPlaybackStats /> : <UsersOverview />}
+    </div>
+  )
+}
+
 /**
  * Přehled sledování všech účtů: kolik toho kdo viděl a kdy naposledy.
  * Počítají se sekundy skutečně přehraného obsahu, ne čas strávený na stránce.
  */
-export function AdminWatchingPage() {
+function UsersOverview() {
   const { t } = useTranslation()
   const overview = useAdminWatching()
 

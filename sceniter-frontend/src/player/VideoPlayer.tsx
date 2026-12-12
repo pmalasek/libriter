@@ -16,7 +16,7 @@ import {
   Volume2Icon,
   VolumeXIcon,
 } from 'lucide-react'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import {
   escalateMode,
@@ -24,6 +24,9 @@ import {
   keepaliveUrl,
   languageName,
   masterStart,
+  newPlayId,
+  playbackContext,
+  reportPlaybackError,
   setAspectRatio,
   shiftVtt,
   shouldSeekTo,
@@ -38,6 +41,7 @@ import {
   SAVE_INTERVAL_MS,
   type AspectRatio,
   type Playback,
+  type PlaybackErrorRequest,
   type PlaybackMode,
 } from 'sceniter-shared'
 import { Button } from 'core-web/src/components/ui/button'
@@ -52,7 +56,7 @@ import {
 import { cn } from 'core-web/src/lib/utils'
 import { saveProgress, usePlayback } from '@/api/hooks'
 import { PlayerSeekBar, PlayerVolume } from './PlayerSeekBar'
-import { detectProfile, deviceId, hasNativeHls } from './profile'
+import { detectClient, detectProfile, deviceId, hasNativeHls } from './profile'
 
 type HlsInstance = import('hls.js/light').default
 
@@ -105,6 +109,7 @@ export function VideoPlayer({
   const { t } = useTranslation()
   const qc = useQueryClient()
   const [profile] = useState(detectProfile)
+  const [client] = useState(detectClient)
   const [audio, setAudio] = useState<number | undefined>()
   const [mode, setMode] = useState<PlaybackMode | undefined>()
   const [subtitleKey, setSubtitleKey] = useState('')
@@ -159,6 +164,32 @@ export function VideoPlayer({
 
   const currentPosition = useCallback(() => seekTo.current ?? (timeRef.current > 0 ? timeRef.current : undefined), [])
 
+  // ---- statistiky přehrávání ----
+
+  // Jedno spuštění souboru = jedno přehrání. Změna stopy, přetočení ani
+  // přechod na jiný režim ho nemění, další díl má nové.
+  const playId = useMemo(() => (mediaId ? newPlayId() : ''), [mediaId])
+  // Vynucený režim (mode) nastavuje jen eskalace po chybě přehrávače.
+  const modeRef = useRef(mode)
+  useEffect(() => {
+    modeRef.current = mode
+  }, [mode])
+  const reportError = useCallback(
+    (code: PlaybackErrorRequest['code'], from: PlaybackMode) => {
+      void reportPlaybackError({
+        play_id: playId,
+        movie_id: movieId,
+        episode_id: episodeId,
+        media_id: mediaId,
+        client: client.client,
+        client_version: client.version,
+        mode: from,
+        code,
+      })
+    },
+    [client, episodeId, mediaId, movieId, playId],
+  )
+
   // ---- ukládání pozice ----
 
   const save = useCallback(
@@ -182,13 +213,20 @@ export function VideoPlayer({
           watched_seconds: secs,
           completed: opts.completed,
           device_id: deviceId(),
+          ...playbackContext(
+            playId,
+            client.client,
+            client.version,
+            current,
+            modeRef.current ? 'client_error' : 'server',
+          ),
         },
         opts.keepalive,
       ).catch(() => {
         // Pozice se uloží při dalším pokusu; přehrávání kvůli tomu nepřerušujeme.
       })
     },
-    [episodeId, mediaId, movieId],
+    [client, episodeId, mediaId, movieId, playId],
   )
 
   useEffect(() => {
@@ -219,13 +257,17 @@ export function VideoPlayer({
     (from: PlaybackMode) => {
       const nextMode = escalateMode(from, pbRef.current?.transcoding_available ?? false)
       if (!nextMode) {
+        reportError('failed', from)
         setFailure(t('video.player.failed'))
         return
       }
+      reportError('escalate', from)
       seekTo.current = currentPosition()
+      // Odkoukaný čas dosavadního režimu se zapíše ještě pod ním.
+      void save()
       setMode(nextMode)
     },
-    [currentPosition, t],
+    [currentPosition, reportError, save, t],
   )
 
   const syncTimes = useCallback(() => {
@@ -311,6 +353,7 @@ export function VideoPlayer({
             if (!data.fatal) return
             const status = data.response?.code
             if (status === 503 && data.details === Hls.ErrorDetails.MANIFEST_LOAD_ERROR) {
+              reportError('busy', pb.mode)
               setFailure(t('video.player.busy'))
               return
             }
@@ -328,6 +371,7 @@ export function VideoPlayer({
               restart()
               return
             }
+            reportError('failed', pb.mode)
             setFailure(t('video.player.failed'))
           })
           h.loadSource(srcUrl)
@@ -352,6 +396,7 @@ export function VideoPlayer({
           const res = await fetch(masterUrl, { signal: ac.signal })
           if (cancelled) return
           if (res.status === 503) {
+            reportError('busy', pb.mode)
             setFailure(t('video.player.busy'))
             setResuming(false)
             setBuffering(false)
@@ -432,7 +477,7 @@ export function VideoPlayer({
     }
     // Objekt rozhodnutí se mění jen s novým zdrojem (jiná stopa, režim nebo
     // nový token po „Zkusit znovu“) a seekGen při skoku mimo hotovou část.
-  }, [pb, seekGen, profile, escalate, restart, syncTimes, t])
+  }, [pb, seekGen, profile, escalate, reportError, restart, syncTimes, t])
 
   // ---- titulky ----
 
@@ -865,6 +910,8 @@ export function VideoPlayer({
                   value={String(pb?.audio_index ?? '')}
                   onValueChange={(v) => {
                     seekTo.current = currentPosition()
+                    // Odkoukaný čas se zapíše ještě pod dosavadní stopou.
+                    void save()
                     setAudio(Number(v))
                   }}
                 >

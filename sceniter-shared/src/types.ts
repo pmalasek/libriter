@@ -530,6 +530,56 @@ export interface Playback {
   transcoding_available: boolean
   /** Ruční poměr stran titulu; chybí = podle souboru. */
   aspect_ratio?: AspectRatio
+  /** Zvuk, který přehrávač v tomto režimu dostane (pro statistiky). */
+  audio_out?: AudioFormat
+}
+
+export interface AudioFormat {
+  codec: string
+  channels?: number
+}
+
+/**
+ * Na čem se přehrává – pro statistiky. Nezaměňovat s profilem kodeků
+ * (telefon s Androidem má profil „androidtv“, klient „android“).
+ */
+export type PlaybackClient =
+  | 'google_tv'
+  | 'android'
+  | 'apple_tv'
+  | 'ios'
+  | 'web_chrome'
+  | 'web_edge'
+  | 'web_firefox'
+  | 'web_safari'
+  | 'web_other'
+
+/** Proč přehrávač hraje v daném režimu: rozhodl server, nebo přešel po chybě. */
+export type PlaybackModeReason = 'server' | 'client_error'
+
+/** Kontext přehrání, který se posílá se zápisem pozice. */
+export interface PlaybackContext {
+  /** ID jednoho spuštění titulu (UUID). */
+  play_id: string
+  client: PlaybackClient
+  client_version?: string
+  mode: PlaybackMode
+  mode_reason: PlaybackModeReason
+  audio_index?: number
+  audio_out?: AudioFormat
+}
+
+/** POST /sceniter/playback/error */
+export interface PlaybackErrorRequest {
+  play_id: string
+  movie_id?: string
+  episode_id?: string
+  media_id?: string
+  client: PlaybackClient
+  client_version?: string
+  mode: PlaybackMode
+  /** escalate = přechod na dražší režim, failed = přehrání se nepodařilo, busy = plný server. */
+  code: 'escalate' | 'failed' | 'busy'
 }
 
 /** PUT /sceniter/progress */
@@ -543,6 +593,14 @@ export interface ProgressRequest {
   completed?: boolean
   device_id?: string
   recorded_at?: string
+  /** Kontext přehrání pro statistiky (play_id, klient, režim, zvuk). */
+  play_id?: string
+  client?: PlaybackClient
+  client_version?: string
+  mode?: PlaybackMode
+  mode_reason?: PlaybackModeReason
+  audio_index?: number
+  audio_out?: AudioFormat
 }
 
 export interface SceniterConfig {
@@ -604,6 +662,59 @@ export interface SceniterStats {
   transcodes: number
   /** Je nainstalovaný aspoň jeden zdroj video metadat. */
   metadata: boolean
+}
+
+// ---- statistiky přehrávání (GET /sceniter/admin/playback-stats) ----
+
+/** Sekundy po režimech přehrávání. */
+export interface PlaybackModeSeconds {
+  direct: number
+  remux: number
+  transcode_audio: number
+  transcode: number
+  unknown: number
+}
+
+/** Souhrn jednoho klienta (client „all“ = všichni, „unknown“ = starší klienti). */
+export interface PlaybackClientStats {
+  client: PlaybackClient | 'all' | 'unknown'
+  plays: number
+  seconds: number
+  modes: PlaybackModeSeconds
+  /** Sekundy v režimu, který přehrávač vyžádal po chybě. */
+  after_error_seconds: number
+  failed_starts: number
+  escalated_plays: number
+  /** Sekundy souborů se zvukem 5.1 a z nich sekundy, kdy klient 5.1 dostal. */
+  surround_available_seconds: number
+  surround_delivered_seconds: number
+}
+
+/** Soubor, který server při přehrávání přebaloval nebo převáděl. */
+export interface PlaybackFile {
+  media_id: string
+  file_path: string
+  kind: 'movie' | 'episode'
+  movie_id?: string
+  show_id?: string
+  episode_id?: string
+  title: string
+  year?: number
+  season?: number
+  episode?: number
+  plays: number
+  seconds: number
+  transcode_seconds: number
+  transcode_audio_seconds: number
+  remux_seconds: number
+  clients: string[]
+}
+
+export interface PlaybackStats {
+  days: number
+  total: PlaybackClientStats
+  clients: PlaybackClientStats[]
+  files: PlaybackFile[]
 }
 
 // ---- statistika sledování (GET /sceniter/admin/watching) ----

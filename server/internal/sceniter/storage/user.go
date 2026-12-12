@@ -37,6 +37,8 @@ type ProgressInput struct {
 	WatchedSeconds int
 	// EventID zapne idempotenci (dávky z offline zařízení); nil u webu.
 	EventID *uuid.UUID
+	// Playback je kontext přehrání pro statistiky; nil u starších klientů.
+	Playback *PlaybackContext
 }
 
 // SaveProgress zapíše pozici, pokud je novější než uložená (recorded_at),
@@ -89,7 +91,11 @@ func (s *Store) SaveProgress(ctx context.Context, userID uuid.UUID, in ProgressI
 		return fmt.Errorf("save progress: %w", err)
 	}
 
-	if secs := min(max(in.WatchedSeconds, 0), MaxWatchedSecondsPerSave); secs > 0 {
+	secs := min(max(in.WatchedSeconds, 0), MaxWatchedSecondsPerSave)
+	if err := recordPlayback(ctx, tx, userID, in, secs); err != nil {
+		return err
+	}
+	if secs > 0 {
 		_, err := tx.ExecContext(ctx, `
 			INSERT INTO sc_watch_log (user_id, day, seconds) VALUES (?1, ?2, ?3)
 			ON CONFLICT (user_id, day) DO UPDATE SET seconds = seconds + excluded.seconds`,

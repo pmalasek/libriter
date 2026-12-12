@@ -336,6 +336,24 @@ func (h *Handler) SyncProgress(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"results": out})
 }
 
+// POST /sceniter/playback/error – chyba přehrávače do statistik: přechod na
+// dražší režim (escalate), nezdařené přehrání (failed) nebo plný server (busy).
+func (h *Handler) PlaybackError(w http.ResponseWriter, r *http.Request) {
+	var req service.PlaybackErrorRequest
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "request.invalid_body", "neplatný formát požadavku")
+		return
+	}
+	err := h.Library.RecordPlaybackError(r.Context(), userID(r), req)
+	switch {
+	case errors.Is(err, service.ErrInvalid):
+		writeError(w, http.StatusBadRequest, "validation.invalid", err.Error())
+	case writeStoreError(w, err, "sceniter.not_found"):
+	default:
+		w.WriteHeader(http.StatusNoContent)
+	}
+}
+
 // PUT /sceniter/progress/{kind}/{id}/watched – označit jako zhlédnuté.
 func (h *Handler) MarkWatched(w http.ResponseWriter, r *http.Request) {
 	h.setWatched(w, r, true)

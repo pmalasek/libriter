@@ -1,3 +1,4 @@
+import Constants from 'expo-constants'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, AppState, BackHandler, Platform, StyleSheet, View, useWindowDimensions, type ViewStyle } from 'react-native'
 import { router, useLocalSearchParams, useNavigation } from 'expo-router'
@@ -11,6 +12,9 @@ import {
   canResume,
   escalateMode,
   languageCode,
+  newPlayId,
+  playbackContext,
+  reportPlaybackError,
   saveProgress,
   setAspectRatio,
   shouldSeekTo,
@@ -19,12 +23,13 @@ import {
   WatchMeter,
   type AspectRatio,
   type Playback,
+  type PlaybackErrorRequest,
   type PlaybackMode,
 } from 'sceniter-shared'
 import { episodeQuery, movieQuery, useEpisode, usePrefetchEpisode, usePrefetchPlayback } from '@/api/queries'
 import { Button } from '@/components/Button'
 import { T } from '@/components/T'
-import { isTV } from '@/lib/device'
+import { isTV, playbackClient } from '@/lib/device'
 import { goToShowEpisode } from '@/lib/nav'
 import { usePrefs } from '@/lib/prefs'
 import { useTVEvents, type TVEvent, type TVView } from '@/lib/tv'
@@ -37,6 +42,9 @@ import { playbackQueryOptions } from '@/player/playbackQuery'
 import { StreamSession, TranscodeBusyError } from '@/player/session'
 import { SubtitleOverlay, useCues } from '@/player/Subtitles'
 import { colors, px } from '@/theme'
+
+/** Verze aplikace pro statistiky přehrávání. */
+const APP_VERSION = Constants.expoConfig?.version
 
 /** Ovládání zmizí po chvíli bez stisku, pokud video hraje. */
 const CHROME_MS = 4000
@@ -195,6 +203,29 @@ export default function PlayerScreen() {
   const settle = useRef<{ target: number; until: number } | undefined>(undefined)
   const position = useCallback(() => (timeRef.current > 0 ? timeRef.current : seekTo.current ?? 0), [])
 
+  // ---- statistiky přehrávání ----
+
+  // Jedno spuštění souboru = jedno přehrání. Změna stopy, přetočení ani
+  // přechod na jiný režim ho nemění, další díl (jiný soubor) má nové.
+  const playId = useRef({ mediaId, id: newPlayId() })
+  if (playId.current.mediaId !== mediaId) playId.current = { mediaId, id: newPlayId() }
+  // Vynucený režim (mode) nastavuje jen eskalace po chybě přehrávače.
+  const modeRef = useRef(mode)
+  modeRef.current = mode
+  const reportError = useCallback((code: PlaybackErrorRequest['code'], from: PlaybackMode) => {
+    const { movieId, episodeId, mediaId } = ids.current
+    void reportPlaybackError({
+      play_id: playId.current.id,
+      movie_id: movieId,
+      episode_id: episodeId,
+      media_id: mediaId,
+      client: playbackClient,
+      client_version: APP_VERSION,
+      mode: from,
+      code,
+    })
+  }, [])
+
   // ---- ukládání pozice ----
 
   const meter = useRef(new WatchMeter())
@@ -221,6 +252,7 @@ export default function PlayerScreen() {
         watched_seconds: meter.current.take(),
         completed,
         device_id: device.current,
+        ...playbackContext(playId.current.id, playbackClient, APP_VERSION, current, modeRef.current ? 'client_error' : 'server'),
       }).catch(() => {
         // Uloží se při dalším pokusu; přehrávání kvůli tomu nepřerušujeme.
       })
@@ -253,12 +285,16 @@ export default function PlayerScreen() {
     const current = pbRef.current
     const nextMode = current && escalateMode(current.mode, current.transcoding_available)
     if (!nextMode) {
+      if (current) reportError('failed', current.mode)
       setFailure(t('video.player.failed'))
       return
     }
+    reportError('escalate', current.mode)
     seekTo.current = position()
+    // Odkoukaný čas dosavadního režimu se zapíše ještě pod ním.
+    void save()
     setMode(nextMode)
-  }, [position, t])
+  }, [position, reportError, save, t])
 
   const restart = useCallback(() => {
     seekTo.current = position()
@@ -290,8 +326,10 @@ export default function PlayerScreen() {
         await session.open()
       } catch (e) {
         if (cancelled) return
-        if (e instanceof TranscodeBusyError) setFailure(t('video.player.busy'))
-        else escalate()
+        if (e instanceof TranscodeBusyError) {
+          reportError('busy', pb.mode)
+          setFailure(t('video.player.busy'))
+        } else escalate()
         return
       }
       if (cancelled) return
@@ -311,7 +349,7 @@ export default function PlayerScreen() {
       cancelled = true
       session?.close()
     }
-  }, [pb, seekGen, player, restart, escalate, t])
+  }, [pb, seekGen, player, restart, escalate, reportError, t])
 
   useEventListener(player, 'statusChange', ({ status }) => {
     if (switching.current) return
@@ -729,6 +767,8 @@ export default function PlayerScreen() {
   const changeAudio = (index: number) => {
     setPanel(false)
     seekTo.current = position()
+    // Odkoukaný čas se zapíše ještě pod dosavadní stopou.
+    void save()
     setAudio(index)
   }
 

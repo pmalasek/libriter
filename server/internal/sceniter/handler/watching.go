@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"strconv"
 
+	"github.com/google/uuid"
+
 	"mediater/internal/sceniter/service"
 )
 
@@ -52,4 +54,36 @@ func (h *Handler) WatchingUser(w http.ResponseWriter, r *http.Request) {
 	default:
 		writeJSON(w, http.StatusOK, detail)
 	}
+}
+
+// GET /sceniter/admin/playback-stats?days=30&library=<id>  (admin)
+//
+// Přehrávání podle klientů: počty, hodiny, režimy, 5.1 a soubory, které
+// server nejčastěji převádí. days je 1–365 (výchozí 30).
+func (h *Handler) PlaybackStats(w http.ResponseWriter, r *http.Request) {
+	days := 30
+	if raw := r.URL.Query().Get("days"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 {
+			writeError(w, http.StatusBadRequest, "validation.invalid", "days musí být kladné celé číslo")
+			return
+		}
+		days = min(n, service.WatchingMaxDays)
+	}
+	var library *uuid.UUID
+	if raw := r.URL.Query().Get("library"); raw != "" {
+		id, err := uuid.Parse(raw)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "validation.invalid", "neplatné ID knihovny")
+			return
+		}
+		library = &id
+	}
+	stats, err := h.Watching.PlaybackStats(r.Context(), days, library)
+	if err != nil {
+		slog.Error("sceniter: statistiky přehrávání", "err", err)
+		writeError(w, http.StatusInternalServerError, "common.load_failed", "chyba při načítání statistik přehrávání")
+		return
+	}
+	writeJSON(w, http.StatusOK, stats)
 }

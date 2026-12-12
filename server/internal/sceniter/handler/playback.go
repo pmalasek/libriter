@@ -64,12 +64,12 @@ func (h *Handler) Playback(w http.ResponseWriter, r *http.Request) {
 	// Klient může režim zvednout (přímé přehrání selhalo → remux), nikdy snížit
 	// pod to, co soubor potřebuje.
 	if forced := r.URL.Query().Get("mode"); forced != "" && modeRank(forced) > modeRank(d.Mode) {
-		d.Mode = forced
+		d.SetMode(forced)
 		d.Reasons = append(d.Reasons, "režim vyžádal klient")
 	}
 	if d.Mode != stream.ModeDirect && !h.HLS.Available() {
 		d.Reasons = append(d.Reasons, "server nemá ffmpeg, zkouší se přímé přehrání")
-		d.Mode = stream.ModeDirect
+		d.SetMode(stream.ModeDirect)
 	}
 
 	token, expires, err := h.Auth.GenerateStreamToken(middleware.ClaimsFromCtx(r.Context()))

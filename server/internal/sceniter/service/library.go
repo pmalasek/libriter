@@ -418,6 +418,15 @@ type ProgressRequest struct {
 	DeviceID       string     `json:"device_id"`
 	RecordedAt     *time.Time `json:"recorded_at"`
 	EventID        *uuid.UUID `json:"event_id"`
+
+	// Kontext přehrání pro statistiky (volitelný, starší klienti ho neposílají).
+	PlayID        string    `json:"play_id"`
+	Client        string    `json:"client"`
+	ClientVersion string    `json:"client_version"`
+	Mode          string    `json:"mode"`
+	ModeReason    string    `json:"mode_reason"`
+	AudioIndex    *int      `json:"audio_index"`
+	AudioOut      *AudioOut `json:"audio_out"`
 }
 
 // SaveProgress ověří a zapíše pozici. Bez recorded_at platí čas serveru.
@@ -448,6 +457,7 @@ func (l *Library) SaveProgress(ctx context.Context, userID uuid.UUID, req Progre
 		MovieID: req.MovieID, EpisodeID: req.EpisodeID, MediaID: req.MediaID,
 		PositionSec: req.PositionSec, DurationSec: req.DurationSec, Completed: completed,
 		DeviceID: req.DeviceID, RecordedAt: at, WatchedSeconds: req.WatchedSeconds, EventID: req.EventID,
+		Playback: req.playbackContext(),
 	})
 }
 

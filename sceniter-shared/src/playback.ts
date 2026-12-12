@@ -1,7 +1,7 @@
 // Pravidla přehrávání společná pro web a TV: kdy ukládat pozici, kdy zkusit
 // dražší režim, jak udržet převod na serveru naživu. Bez DOMu a Reactu.
 
-import type { PlaybackMode } from './types'
+import type { Playback, PlaybackClient, PlaybackContext, PlaybackMode, PlaybackModeReason } from './types'
 
 /** Jak často se během přehrávání ukládá pozice. */
 export const SAVE_INTERVAL_MS = 10_000
@@ -135,4 +135,46 @@ export function hlsPlaylistInfo(text: string): { seconds: number; ended: boolean
   let seconds = 0
   for (const m of text.matchAll(/#EXTINF:([\d.]+)/g)) seconds += Number(m[1])
   return { seconds, ended: text.includes('#EXT-X-ENDLIST') }
+}
+
+/**
+ * Náhodné ID (UUID v4) pro jedno přehrání. crypto.randomUUID chybí mimo
+ * zabezpečený kontext (http v síti) i v React Native – pak stačí
+ * getRandomValues, případně Math.random: ID slouží jen statistikám.
+ */
+export function newPlayId(): string {
+  const c = (globalThis as { crypto?: Crypto }).crypto
+  if (c && typeof c.randomUUID === 'function') {
+    try {
+      return c.randomUUID()
+    } catch {
+      // mimo zabezpečený kontext – níže
+    }
+  }
+  const bytes = new Uint8Array(16)
+  if (c && typeof c.getRandomValues === 'function') c.getRandomValues(bytes)
+  else for (let i = 0; i < 16; i++) bytes[i] = Math.floor(Math.random() * 256)
+  bytes[6] = (bytes[6] & 0x0f) | 0x40
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
+/** Kontext přehrání pro zápis pozice z aktuálního rozhodnutí serveru. */
+export function playbackContext(
+  playId: string,
+  client: PlaybackClient,
+  clientVersion: string | undefined,
+  pb: Playback,
+  reason: PlaybackModeReason,
+): PlaybackContext {
+  return {
+    play_id: playId,
+    client,
+    client_version: clientVersion,
+    mode: pb.mode,
+    mode_reason: reason,
+    audio_index: pb.audio_index,
+    audio_out: pb.audio_out,
+  }
 }

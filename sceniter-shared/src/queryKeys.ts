@@ -34,6 +34,7 @@ export const queryKeys = {
   adminMatch: ['sceniter', 'admin', 'match'] as const,
   adminWatching: ['sceniter', 'admin', 'watching'] as const,
   adminWatchingUser: (userId: string, days: number) => ['sceniter', 'admin', 'watching', userId, days] as const,
+  adminPlaybackStats: (days: number, library: string) => ['sceniter', 'admin', 'playback-stats', days, library] as const,
   libraries: ['sceniter', 'libraries'] as const,
   adminLibraries: ['sceniter', 'admin', 'libraries'] as const,
   libraryCandidates: ['sceniter', 'admin', 'libraries', 'candidates'] as const,

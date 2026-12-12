@@ -1,5 +1,6 @@
 import { Dimensions, Platform, useWindowDimensions } from 'react-native'
 import { useSafeAreaInsets, type EdgeInsets } from 'react-native-safe-area-context'
+import type { PlaybackClient } from 'sceniter-shared'
 
 /**
  * Na čem aplikace běží. Android má jeden build pro televizi i telefon
@@ -7,6 +8,10 @@ import { useSafeAreaInsets, type EdgeInsets } from 'react-native-safe-area-conte
  * ne podle EXPO_TV při sestavení.
  */
 export const isTV = Platform.isTV
+
+/** Na čem se přehrává – pro statistiky přehrávání na serveru. */
+export const playbackClient: PlaybackClient =
+  Platform.OS === 'ios' ? (isTV ? 'apple_tv' : 'ios') : isTV ? 'google_tv' : 'android'
 
 /** Telefon nebo tablet – ovládá se dotykem. */
 export const isHandheld = !isTV

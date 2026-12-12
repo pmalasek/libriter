@@ -1,3 +1,5 @@
+import type { PlaybackClient } from 'sceniter-shared'
+
 /**
  * Profil přehrávání pro server: Safari (macOS, iOS) má nativní HLS a umí
  * HEVC i AC3, ostatní prohlížeče přehrávají HLS přes hls.js (MSE).
@@ -8,6 +10,20 @@ export function detectProfile(): PlaybackProfile {
   const ua = navigator.userAgent
   const safari = /^((?!chrome|chromium|android|crios|fxios|edg).)*safari/i.test(ua)
   return safari ? 'safari' : 'web'
+}
+
+/**
+ * Prohlížeč pro statistiky přehrávání a jeho hlavní verze. Na server jde
+ * jen tohle, nikdy celý User-Agent.
+ */
+export function detectClient(ua = navigator.userAgent): { client: PlaybackClient; version?: string } {
+  const pick = (client: PlaybackClient, re: RegExp) => ({ client, version: re.exec(ua)?.[1] })
+  if (/edg(e|a|ios)?\//i.test(ua)) return pick('web_edge', /edg(?:e|a|ios)?\/(\d+)/i)
+  if (/firefox\/|fxios\//i.test(ua)) return pick('web_firefox', /(?:firefox|fxios)\/(\d+)/i)
+  if (/opr\/|opera/i.test(ua)) return { client: 'web_other' }
+  if (/chrome\/|crios\//i.test(ua)) return pick('web_chrome', /(?:chrome|crios)\/(\d+)/i)
+  if (/safari/i.test(ua)) return pick('web_safari', /version\/(\d+)/i)
+  return { client: 'web_other' }
 }
 
 /** Přehraje prohlížeč HLS sám (bez hls.js)? */

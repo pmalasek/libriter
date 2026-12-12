@@ -28,6 +28,7 @@ import {
   type MetadataSearchResponse,
   type MovieSummary,
   type PlaybackMode,
+  type PlaybackStats,
   type RefreshStatus,
   type ResourceHistory,
   type ResourcePeriod,
@@ -394,6 +395,19 @@ export function useAdminWatching() {
   return useQuery({
     queryKey: queryKeys.adminWatching,
     queryFn: async () => list(await apiFetch<WatchingSummary[] | null>(`${BASE}/admin/watching`)),
+  })
+}
+
+/** Přehrávání podle klientů a režimů za posledních `days` dní; library '' = všechny. */
+export function useAdminPlaybackStats(days: number, library: string) {
+  return useQuery({
+    queryKey: queryKeys.adminPlaybackStats(days, library),
+    queryFn: async () => {
+      const params = new URLSearchParams({ days: String(days) })
+      if (library) params.set('library', library)
+      const stats = await apiFetch<PlaybackStats>(`${BASE}/admin/playback-stats?${params}`)
+      return { ...stats, clients: list(stats.clients), files: list(stats.files) }
+    },
   })
 }
 

@@ -13,6 +13,7 @@ import type {
   MovieSummary,
   PersonDetail,
   Playback,
+  PlaybackErrorRequest,
   PlaybackMode,
   ProgressRequest,
   SceniterConfig,
@@ -124,6 +125,14 @@ export function getPlayback(
 /** Ruční poměr stran titulu (null = podle souboru); platí pro všechny uživatele. */
 export function setAspectRatio(kind: TitleKind, id: string, ratio: AspectRatio | null): Promise<void> {
   return apiFetch<void>(`${BASE}/aspect/${kind}/${id}`, { method: 'PUT', json: { aspect_ratio: ratio } })
+}
+
+/**
+ * Chyba přehrávače do statistik. Selhání hlášení přehrávání neovlivní,
+ * proto se chyba spolkne.
+ */
+export function reportPlaybackError(body: PlaybackErrorRequest): Promise<void> {
+  return apiFetch<void>(`${BASE}/playback/error`, { method: 'POST', json: body }).catch(() => undefined)
 }
 
 /** Zápis pozice z přehrávače; 409 (novější pozice jinde) není chyba. */

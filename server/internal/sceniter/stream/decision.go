@@ -110,6 +110,43 @@ type Decision struct {
 	Subtitles  []SubtitleOption `json:"subtitles"`
 	// Unsupported nese vložené titulky, které nejdou zobrazit (obrázkové).
 	Unsupported []int `json:"unsupported_subtitles"`
+	// AudioOut je zvuk, který klient v režimu Mode dostane. Klient ho vrací
+	// do statistik přehrávání; nil = soubor nemá zvuk.
+	AudioOut *AudioFormat `json:"audio_out,omitempty"`
+}
+
+// AudioFormat je kodek a počet kanálů zvukové stopy.
+type AudioFormat struct {
+	Codec    string `json:"codec"`
+	Channels int    `json:"channels,omitempty"`
+}
+
+// SetMode změní režim a přepočítá doručený zvuk.
+func (d *Decision) SetMode(mode string) {
+	d.Mode = mode
+	d.AudioOut = nil
+	if d.AudioIndex == nil {
+		return
+	}
+	for _, s := range d.Audio {
+		if s.Index == *d.AudioIndex {
+			d.AudioOut = DeliveredAudio(mode, s)
+			return
+		}
+	}
+}
+
+// DeliveredAudio vrátí zvuk, který klient v daném režimu dostane ze stopy src.
+func DeliveredAudio(mode string, src model.Stream) *AudioFormat {
+	switch mode {
+	case ModeTranscodeAudio, ModeTranscode:
+		return &AudioFormat{Codec: "aac", Channels: 2}
+	}
+	out := &AudioFormat{Codec: deref(src.Codec)}
+	if src.Channels != nil {
+		out.Channels = *src.Channels
+	}
+	return out
 }
 
 // Decide vybere nejlevnější režim, ve kterém klient s profilem p soubor
@@ -148,10 +185,10 @@ func Decide(mf model.MediaFile, p Profile, audio *int) Decision {
 	if mf.VideoCodec == nil {
 		c := containerFromPath(mf.FilePath)
 		if slices.Contains(p.Containers, c) {
-			d.Mode = ModeDirect
+			d.SetMode(ModeDirect)
 			d.Reasons = append(d.Reasons, "soubor nebyl prozkoumán, kontejner "+c+" klient zná")
 		} else {
-			d.Mode = ModeTranscode
+			d.SetMode(ModeTranscode)
 			d.Reasons = append(d.Reasons, "soubor nebyl prozkoumán")
 		}
 		return d
@@ -181,13 +218,13 @@ func Decide(mf model.MediaFile, p Profile, audio *int) Decision {
 
 	switch {
 	case containerOK && videoOK && audioOK && firstAudio:
-		d.Mode = ModeDirect
+		d.SetMode(ModeDirect)
 	case videoOK && audioOK:
-		d.Mode = ModeRemux
+		d.SetMode(ModeRemux)
 	case videoOK:
-		d.Mode = ModeTranscodeAudio
+		d.SetMode(ModeTranscodeAudio)
 	default:
-		d.Mode = ModeTranscode
+		d.SetMode(ModeTranscode)
 	}
 	return d
 }

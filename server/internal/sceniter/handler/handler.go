@@ -131,6 +131,7 @@ func (h *Handler) Routes(r chi.Router) {
 					r.Get("/progress", h.ListProgress)
 					r.Put("/progress", h.SaveProgress)
 					r.Post("/progress/sync", h.SyncProgress)
+					r.Post("/playback/error", h.PlaybackError)
 					r.Put("/progress/{kind}/{id}/watched", h.MarkWatched)
 					r.Delete("/progress/{kind}/{id}", h.ResetProgress)
 
@@ -188,6 +189,7 @@ func (h *Handler) Routes(r chi.Router) {
 					r.Get("/admin/resources", h.ResourceHistory)
 					r.Get("/admin/watching", h.WatchingOverview)
 					r.Get("/admin/watching/{userId}", h.WatchingUser)
+					r.Get("/admin/playback-stats", h.PlaybackStats)
 					r.Get("/admin/transcode", h.TranscodeSessions)
 					r.Delete("/admin/transcode/{session}", h.StopTranscode)
 				})
