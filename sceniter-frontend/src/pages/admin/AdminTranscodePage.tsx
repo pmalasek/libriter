@@ -52,7 +52,9 @@ function ConversionCell({ session }: { session: TranscodeSession }) {
   const { mode, source, target_height, running, error } = session
   const audio = source?.audio
   const encodeVideo = mode === 'transcode'
-  const encodeAudio = !source?.no_audio && (encodeVideo || mode === 'transcode_audio')
+  // audio_out chybí u staršího serveru: převod zvuku i obrazu tehdy dělal vždy AAC.
+  const audioOut = session.audio_out ?? (encodeVideo || mode === 'transcode_audio' ? 'aac' : 'copy')
+  const encodeAudio = !source?.no_audio && audioOut !== 'copy'
   const label = encodeVideo
     ? encodeAudio ? t('video.admin.transcode.videoAudio') : t('video.admin.transcode.videoOnly')
     : encodeAudio ? t('video.admin.transcode.audioOnly') : t('video.admin.transcode.remux')
@@ -83,7 +85,7 @@ function ConversionCell({ session }: { session: TranscodeSession }) {
         <dd>
           {source?.no_audio
             ? t('video.admin.transcode.noAudio')
-            : <>{audioInput} {encodeAudio ? '→ AAC stereo · 192 kb/s' : `· ${copy}`}</>}
+            : <>{audioInput} {!encodeAudio ? `· ${copy}` : audioOut === 'ac3' ? '→ AC-3 5.1 · 640 kb/s' : '→ AAC stereo · 192 kb/s'}</>}
         </dd>
       </dl>
       {error && <p className="max-w-sm wrap-anywhere whitespace-pre-wrap text-destructive">{error}</p>}

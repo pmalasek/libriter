@@ -40,11 +40,17 @@ const segmentSeconds = 6
 
 // Options jsou parametry spuštění převodu.
 type Options struct {
-	UserID    uuid.UUID
-	MediaID   uuid.UUID
-	Path      string // absolutní cesta k souboru
-	Mode      string
-	Audio     *int // index zvukové stopy v souboru
+	UserID  uuid.UUID
+	MediaID uuid.UUID
+	Path    string // absolutní cesta k souboru
+	Mode    string
+	Audio   *int // index zvukové stopy v souboru
+	// AudioCodec je výstup zvuku: AudioCopy, AudioAAC (stereo) nebo
+	// AudioAC3 (5.1); prázdný = copy při přebalení, jinak AAC.
+	AudioCodec string
+	// Version je verze souboru (velikost a čas změny): převod staré verze se
+	// po výměně souboru znovu nepoužije.
+	Version   string
 	Duration  float64
 	Bitrate   int64
 	Source    SourceInfo
@@ -125,6 +131,7 @@ type SessionInfo struct {
 	MediaID      uuid.UUID  `json:"media_id"`
 	Mode         string     `json:"mode"`
 	Source       SourceInfo `json:"source"`
+	AudioOut     string     `json:"audio_out"`
 	TargetHeight int        `json:"target_height,omitempty"`
 	StartedAt    time.Time  `json:"started_at"`
 	LastAccess   time.Time  `json:"last_access"`
@@ -220,7 +227,34 @@ func sessionKey(o Options) string {
 	if o.Audio != nil {
 		a = strconv.Itoa(*o.Audio)
 	}
-	return o.UserID.String() + "|" + o.MediaID.String() + "|" + o.Mode + "|" + a + "|" + strconv.FormatFloat(o.Start, 'f', 3, 64)
+	return o.UserID.String() + "|" + o.MediaID.String() + "|" + o.Version + "|" + o.Mode + "|" + a + "|" +
+		o.audioCodec() + "|" + strconv.FormatFloat(o.Start, 'f', 3, 64)
+}
+
+func (o Options) audioCodec() string {
+	switch {
+	case o.AudioCodec != "":
+		return o.AudioCodec
+	case o.Mode == ModeRemux:
+		return AudioCopy
+	}
+	return AudioAAC
+}
+
+// audioArgs jsou volby kodeku zvuku pro ffmpeg.
+func (o Options) audioArgs() []string {
+	switch o.audioCodec() {
+	case AudioCopy:
+		return []string{"-c:a", "copy"}
+	case AudioAC3:
+		args := []string{"-c:a", "ac3", "-b:a", "640k"}
+		// AC3 nese nejvýš 5.1; 7.1 se smíchá.
+		if a := o.Source.Audio; a != nil && a.Channels != nil && *a.Channels > 6 {
+			args = append(args, "-ac", "6")
+		}
+		return args
+	}
+	return []string{"-c:a", "aac", "-ac", "2", "-b:a", "192k"}
 }
 
 // Open vrátí session pro daný soubor a režim; existující se znovu použije
@@ -381,7 +415,7 @@ func (m *Manager) List() []SessionInfo {
 	for _, s := range m.sessions {
 		s.mu.Lock()
 		info := SessionInfo{ID: s.ID, UserID: s.UserID, MediaID: s.MediaID, Mode: s.Mode,
-			Source:    s.opts.Source,
+			Source: s.opts.Source, AudioOut: s.opts.audioCodec(),
 			StartedAt: s.StartedAt, LastAccess: s.lastAccess, Start: s.Start, Running: s.running()}
 		if s.Mode == ModeTranscode {
 			info.TargetHeight = min(info.Source.Height, s.opts.maxHeight())
@@ -486,7 +520,8 @@ func ffmpegArgs(o Options, dir string, start int, from float64) []string {
 	case ModeRemux:
 		args = append(args, "-c:v", "copy", "-c:a", "copy")
 	case ModeTranscodeAudio:
-		args = append(args, "-c:v", "copy", "-c:a", "aac", "-ac", "2", "-b:a", "192k")
+		args = append(args, "-c:v", "copy")
+		args = append(args, o.audioArgs()...)
 	case ModeTranscode:
 		args = append(args,
 			"-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-profile:v", "high", "-pix_fmt", "yuv420p",
@@ -495,8 +530,8 @@ func ffmpegArgs(o Options, dir string, start int, from float64) []string {
 			// Klíčový snímek přesně na hranici segmentu: segmenty pak sedí na
 			// syntetický playlist a skok dopředu jde restartem od segmentu.
 			"-force_key_frames", fmt.Sprintf("expr:gte(t,n_forced*%d)", segmentSeconds),
-			"-sc_threshold", "0",
-			"-c:a", "aac", "-ac", "2", "-b:a", "192k")
+			"-sc_threshold", "0")
+		args = append(args, o.audioArgs()...)
 		if start > 0 {
 			args = append(args, "-output_ts_offset", strconv.Itoa(start*segmentSeconds))
 		}

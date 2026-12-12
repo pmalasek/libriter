@@ -11,6 +11,7 @@ import { ArrowLeftIcon, RotateCcwIcon } from 'lucide-react-native'
 import {
   canResume,
   escalateMode,
+  stereoFallback,
   languageCode,
   newPlayId,
   playbackContext,
@@ -124,7 +125,7 @@ export default function PlayerScreen() {
   }>()
   const { t, i18n } = useTranslation()
   const qc = useQueryClient()
-  const { prefs } = usePrefs()
+  const { prefs, update: updatePrefs } = usePrefs()
 
   // Co se právě přehrává. Další díl se přepne tady, bez navigace – nová
   // obrazovka přehrávače by při odchodu staré přišla o své rozhodnutí
@@ -163,7 +164,7 @@ export default function PlayerScreen() {
   const [audio, setAudio] = useState<number | undefined>()
   const [mode, setMode] = useState<PlaybackMode | undefined>()
   const [attempt, setAttempt] = useState(0)
-  const playback = useQuery(playbackQueryOptions(mediaId, { audio, mode, attempt, surround: prefs.surround }))
+  const playback = useQuery(playbackQueryOptions(mediaId, prefs, { audio, mode, attempt }))
   const pb = playback.data
   const pbRef = useRef(pb)
   pbRef.current = pb
@@ -212,6 +213,8 @@ export default function PlayerScreen() {
   // Vynucený režim (mode) nastavuje jen eskalace po chybě přehrávače.
   const modeRef = useRef(mode)
   modeRef.current = mode
+  // Po chybě vícekanálového zvuku hraje náhradní stereo stopa (jednou za titul).
+  const fallbackRef = useRef(false)
   const reportError = useCallback((code: PlaybackErrorRequest['code'], from: PlaybackMode) => {
     const { movieId, episodeId, mediaId } = ids.current
     void reportPlaybackError({
@@ -252,7 +255,7 @@ export default function PlayerScreen() {
         watched_seconds: meter.current.take(),
         completed,
         device_id: device.current,
-        ...playbackContext(playId.current.id, playbackClient, APP_VERSION, current, modeRef.current ? 'client_error' : 'server'),
+        ...playbackContext(playId.current.id, playbackClient, APP_VERSION, current, modeRef.current ? 'client_error' : fallbackRef.current ? 'audio_fallback' : 'server'),
       }).catch(() => {
         // Uloží se při dalším pokusu; přehrávání kvůli tomu nepřerušujeme.
       })
@@ -283,6 +286,17 @@ export default function PlayerScreen() {
 
   const escalate = useCallback(() => {
     const current = pbRef.current
+    // Vícekanálový zvuk mohl selhat sám (TV bez Dolby): nejdřív stereo stopa
+    // stejného jazyka ve stejném režimu, až potom dražší režim.
+    const alt = !fallbackRef.current && current ? stereoFallback(current) : undefined
+    if (current && alt !== undefined) {
+      reportError('escalate', current.mode)
+      seekTo.current = position()
+      void save()
+      fallbackRef.current = true
+      setAudio(alt)
+      return
+    }
     const nextMode = current && escalateMode(current.mode, current.transcoding_available)
     if (!nextMode) {
       if (current) reportError('failed', current.mode)
@@ -486,6 +500,7 @@ export default function PlayerScreen() {
     setSubtitleKey(null)
     setAspectChoice(undefined)
     setAudio(undefined)
+    fallbackRef.current = false
     setMode(undefined)
     setAttempt(0)
     // Nové ID → nový dotaz na rozhodnutí → efekt výš zavře session dohraného
@@ -769,6 +784,8 @@ export default function PlayerScreen() {
     seekTo.current = position()
     // Odkoukaný čas se zapíše ještě pod dosavadní stopou.
     void save()
+    const language = pbRef.current?.audio.find((s) => s.index === index)?.language
+    if (language && language !== prefs.audioLanguage) updatePrefs({ audioLanguage: language })
     setAudio(index)
   }
 

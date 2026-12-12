@@ -24,7 +24,7 @@ var playbackModes = []string{stream.ModeDirect, stream.ModeRemux, stream.ModeTra
 
 // Důvody režimu: server (rozhodl server), client_error (přehrávač po chybě
 // vyžádal dražší režim).
-var playbackReasons = []string{"server", "client_error"}
+var playbackReasons = []string{"server", "client_error", "audio_fallback"}
 
 // Kódy chyb přehrávače: escalate (přechod na dražší režim), failed
 // (přehrání se nepodařilo), busy (server nemá volný převod).
@@ -249,7 +249,7 @@ func (w *Watching) PlaybackStats(ctx context.Context, days int, libraryID *uuid.
 		for _, s := range []*PlaybackClientStats{get(m.Client), &out.Total} {
 			s.Seconds += m.Seconds
 			s.Modes.add(m.Mode, m.Seconds)
-			if m.Reason == "client_error" {
+			if m.Reason != "server" && m.Reason != "unknown" {
 				s.AfterError += m.Seconds
 			}
 			s.SurroundAvailable += m.SurroundAvailable

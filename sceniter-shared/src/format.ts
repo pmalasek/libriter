@@ -160,6 +160,8 @@ export function trackLabel(s: Stream): string {
   const parts = [languageName(s.language) ?? t('video.detail.unknownTrack', { index: s.index })]
   if (s.title && s.title.toLowerCase() !== 'forced') parts.push(s.title)
   if (s.is_forced) parts.push(t('video.detail.forced'))
+  if (s.is_comment) parts.push(t('video.detail.commentary'))
+  if (s.is_visual_impaired) parts.push(t('video.detail.audioDescription'))
   if (s.kind === 'audio') {
     if (s.codec) parts.push(s.codec.toUpperCase())
     if (s.channels) parts.push(t('video.detail.channels', { count: s.channels }))

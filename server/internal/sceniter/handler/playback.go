@@ -45,7 +45,8 @@ type subtitleTrack struct {
 	URL string `json:"url"`
 }
 
-// GET /sceniter/media/{id}/playback?profile=web|safari|tvos|androidtv&audio=<index>&mode=<vynutit režim>&surround=1
+// GET /sceniter/media/{id}/playback?profile=web|safari|tvos|androidtv&audio=<index>&mode=<vynutit režim>
+// &surround=1 (Android TV propustí Dolby 5.1) &stereo=1 (telefon, „vynutit stereo“) &lang=<preferovaný jazyk zvuku>
 func (h *Handler) Playback(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseUUID(w, r, "id")
 	if !ok {
@@ -56,10 +57,17 @@ func (h *Handler) Playback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	profile := stream.ProfileFor(r.URL.Query().Get("profile"))
-	if s := r.URL.Query().Get("surround"); s == "1" || strings.EqualFold(s, "true") {
+	if boolQuery(r, "surround") {
 		profile = stream.WithSurround(profile)
 	}
-	d := stream.Decide(*mf, profile, intQuery(r, "audio"))
+	if boolQuery(r, "stereo") {
+		profile = stream.Stereo(profile)
+	}
+	lang := r.URL.Query().Get("lang")
+	if len(lang) > 16 {
+		lang = ""
+	}
+	d := stream.DecideAudio(*mf, profile, stream.AudioChoice{Index: intQuery(r, "audio"), Language: lang})
 
 	// Klient může režim zvednout (přímé přehrání selhalo → remux), nikdy snížit
 	// pod to, co soubor potřebuje.
@@ -93,7 +101,7 @@ func (h *Handler) Playback(w http.ResponseWriter, r *http.Request) {
 		resp.HLS = true
 		resp.URL = fmt.Sprintf("%s/media/%s/hls/master.m3u8?t=%s&mode=%s", apiBase, mf.ID, t, d.Mode)
 		if d.AudioIndex != nil {
-			resp.URL += "&audio=" + strconv.Itoa(*d.AudioIndex)
+			resp.URL += "&audio=" + strconv.Itoa(*d.AudioIndex) + "&aout=" + d.AudioCodec()
 		}
 	}
 	for _, s := range d.Subtitles {
@@ -101,6 +109,34 @@ func (h *Handler) Playback(w http.ResponseWriter, r *http.Request) {
 			URL: fmt.Sprintf("%s/media/%s/subtitles/%s.vtt?t=%s", apiBase, mf.ID, s.Key, t)})
 	}
 	writeJSON(w, http.StatusOK, resp)
+}
+
+func boolQuery(r *http.Request, name string) bool {
+	v := r.URL.Query().Get(name)
+	return v == "1" || strings.EqualFold(v, "true")
+}
+
+// validAudioOut řekne, jestli výstup zvuku aout sedí k režimu: přebalení
+// zvuk jen kopíruje, převod zvuku ho vždy převádí. Prázdný = výchozí.
+func validAudioOut(mode, aout string) bool {
+	switch aout {
+	case "":
+		return true
+	case stream.AudioCopy:
+		return mode != stream.ModeTranscodeAudio
+	case stream.AudioAAC, stream.AudioAC3:
+		return mode != stream.ModeRemux
+	}
+	return false
+}
+
+// mediaVersion je verze souboru pro klíč převodu: velikost a čas změny.
+func mediaVersion(mf *model.MediaFile) string {
+	v := strconv.FormatInt(mf.SizeBytes, 10)
+	if mf.ModTime != nil {
+		v += "@" + strconv.FormatInt(mf.ModTime.Unix(), 10)
+	}
+	return v
 }
 
 func modeRank(m string) int {
@@ -176,8 +212,13 @@ func (h *Handler) Master(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "validation.invalid", "neplatný režim převodu")
 		return
 	}
+	aout := r.URL.Query().Get("aout")
+	if !validAudioOut(mode, aout) {
+		writeError(w, http.StatusBadRequest, "validation.invalid", "neplatný výstup zvuku")
+		return
+	}
 	opts := stream.Options{UserID: user, MediaID: mf.ID, Path: abs, Mode: mode, Audio: intQuery(r, "audio"),
-		MaxHeight: h.MaxHeight}
+		AudioCodec: aout, Version: mediaVersion(mf), MaxHeight: h.MaxHeight}
 	opts.Source = stream.HLSSource(mf, opts.Audio)
 	if mf.DurationSec != nil {
 		opts.Duration = *mf.DurationSec

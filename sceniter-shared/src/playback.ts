@@ -31,6 +31,25 @@ export function escalateMode(from: PlaybackMode, transcodingAvailable: boolean):
 }
 
 /**
+ * Náhradní stopa po chybě přehrání vícekanálového zvuku: stereo stopa
+ * stejného jazyka (ne komentář ani audiopopis). Zkouší se dřív než dražší
+ * režim – na televizi bez Dolby obvykle stačí. undefined = není.
+ */
+export function stereoFallback(pb: Pick<Playback, 'audio' | 'audio_index' | 'audio_out'>): number | undefined {
+  if (!pb.audio_out || (pb.audio_out.channels ?? 2) <= 2) return undefined
+  const current = pb.audio.find((s) => s.index === pb.audio_index)
+  const lang = current?.language?.toLowerCase()
+  return pb.audio.find(
+    (s) =>
+      s.index !== pb.audio_index &&
+      (s.channels ?? 2) <= 2 &&
+      !s.is_comment &&
+      !s.is_visual_impaired &&
+      s.language?.toLowerCase() === lang,
+  )?.index
+}
+
+/**
  * Má smysl na uloženou pozici skočit? Ne na začátku a ne těsně před koncem
  * (to by video hned skončilo).
  */

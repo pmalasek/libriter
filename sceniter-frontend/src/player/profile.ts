@@ -32,6 +32,27 @@ export function hasNativeHls(video: HTMLVideoElement): boolean {
 }
 
 const DEVICE_KEY = 'sceniter.device'
+const AUDIO_LANGUAGE_KEY = 'sceniter.audioLanguage'
+
+/**
+ * Preferovaný jazyk zvuku: jazyk stopy, kterou divák naposledy vybral ručně.
+ * Server podle něj vybírá stopu u dalších titulů; undefined = jazyk výchozí stopy.
+ */
+export function audioLanguage(): string | undefined {
+  try {
+    return localStorage.getItem(AUDIO_LANGUAGE_KEY) ?? undefined
+  } catch {
+    return undefined
+  }
+}
+
+export function rememberAudioLanguage(lang: string | undefined) {
+  try {
+    if (lang) localStorage.setItem(AUDIO_LANGUAGE_KEY, lang)
+  } catch {
+    // private mode – volba platí jen pro tento titul
+  }
+}
 
 /** Trvalé ID prohlížeče pro zápis pozice (rozlišení zařízení na serveru). */
 export function deviceId(): string {

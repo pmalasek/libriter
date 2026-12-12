@@ -14,9 +14,9 @@ func ip(n int) *int       { return &n }
 
 type src struct {
 	container, codec, pix, sar, transfer, field string
-	w, h                                       int
-	streams                                    []model.Stream
-	external                                   []model.ExternalSubtitle
+	w, h                                        int
+	streams                                     []model.Stream
+	external                                    []model.ExternalSubtitle
 }
 
 func audio(idx int, codec string, ch int, lang string, def bool) model.Stream {
@@ -121,7 +121,8 @@ func TestAnalyze(t *testing.T) {
 		{name: "AC3 5.1 první, AAC stereo druhá → přeřadit",
 			mf: file(src{container: "mp4", codec: "h264", w: 1280, h: 720,
 				streams: []model.Stream{audio(1, "ac3", 6, "cs", true), audio(2, "aac", 2, "cs", false)}}),
-			profile: movie, action: ActionConvert, priority: PriorityAudio, reasons: []string{ReasonAudioOrder},
+			// Web dnes vybere stereo, které není první → přebalení.
+			profile: movie, action: ActionConvert, priority: PriorityRemux, reasons: []string{ReasonAudioOrder},
 			video: OpCopy, w: 1280, h: 720, audio: []string{"aac/2/copy", "ac3/6/copy"}},
 	}
 	for _, c := range cases {
@@ -151,7 +152,13 @@ func TestAnalyze(t *testing.T) {
 			if !plan.Audio[0].Default {
 				t.Fatal("první stopa není výchozí")
 			}
+			surround := slices.ContainsFunc(plan.Audio, func(a AudioPlan) bool { return a.Channels > 2 })
 			for k, m := range plan.After {
+				// Klient s 5.1 hraje druhou (vícekanálovou) stopu; přehrávač ji
+				// v souboru vybrat neumí, dostane ji přebalením.
+				if m == "remux" && surround && (k == "tvos" || k == "androidtv_surround") {
+					continue
+				}
 				if m != "direct" && !(k == "web" && plan.Video.Op == OpCopy && *c.mf.VideoCodec == "hevc") {
 					t.Fatalf("po převodu %s hraje %s", k, m)
 				}

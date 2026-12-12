@@ -170,11 +170,11 @@ export function usePrefetchPlayback(ms = 300) {
       if (!mediaId) return
       // Starší než 30 s se raději zeptá znovu (mezitím mohl začít převod jinde).
       timer.current = setTimeout(
-        () => void qc.prefetchQuery({ ...playbackQueryOptions(mediaId, { surround: prefs.surround }), staleTime: 30_000 }),
+        () => void qc.prefetchQuery({ ...playbackQueryOptions(mediaId, prefs), staleTime: 30_000 }),
         ms,
       )
     },
-    [ms, prefs.surround, qc],
+    [ms, prefs, qc],
   )
 }
 

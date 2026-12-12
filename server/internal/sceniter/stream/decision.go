@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"mediater/internal/sceniter/model"
+	"mediater/internal/sceniter/scanner"
 )
 
 // Režimy přehrávání, od nejlevnějšího.
@@ -27,6 +28,10 @@ type Profile struct {
 	Audio      []string
 	// MaxHeight > 0 omezuje výšku obrazu pro přímé přehrání.
 	MaxHeight int
+	// Surround: klient chce vícekanálový zvuk (5.1), když ho titul má
+	// v jeho jazyce. Jinak dostane přednost stereo stopa a převod zvuku
+	// míří na AAC stereo.
+	Surround bool
 }
 
 // Profiles jsou známé profily klientů: prohlížeče a televizní aplikace.
@@ -52,6 +57,7 @@ var Profiles = map[string]Profile{
 		Containers: []string{"mp4"},
 		Video:      []string{"h264", "hevc"},
 		Audio:      []string{"aac", "mp3", "ac3", "eac3", "flac", "alac"},
+		Surround:   true,
 	},
 	// Google TV / Android TV (ExoPlayer): MKV přehraje přímo. AC3/E-AC3 umí
 	// jen některé přístroje (passthrough do TV či receiveru) a AV1 jen novější
@@ -83,7 +89,22 @@ func WithSurround(p Profile) Profile {
 		}
 	}
 	p.Audio = audio
+	p.Surround = true
 	return p
+}
+
+// Stereo vypne u profilu přednost 5.1 (telefon, „vynutit stereo“). Kodeky
+// zůstanou – přehrávač si Dolby stopu umí smíchat sám.
+func Stereo(p Profile) Profile {
+	p.Surround = false
+	return p
+}
+
+// AudioChoice je přání klienta ke zvuku: Index ruční volba stopy, Language
+// preferovaný jazyk (ISO 639-1/2, prázdný = jazyk výchozí stopy).
+type AudioChoice struct {
+	Index    *int
+	Language string
 }
 
 // textSubtitleCodecs jsou vložené titulky, které jde převést do WebVTT.
@@ -113,6 +134,8 @@ type Decision struct {
 	// AudioOut je zvuk, který klient v režimu Mode dostane. Klient ho vrací
 	// do statistik přehrávání; nil = soubor nemá zvuk.
 	AudioOut *AudioFormat `json:"audio_out,omitempty"`
+
+	profile Profile
 }
 
 // AudioFormat je kodek a počet kanálů zvukové stopy.
@@ -130,29 +153,86 @@ func (d *Decision) SetMode(mode string) {
 	}
 	for _, s := range d.Audio {
 		if s.Index == *d.AudioIndex {
-			d.AudioOut = DeliveredAudio(mode, s)
+			d.AudioOut = DeliveredAudio(mode, s, d.profile)
 			return
 		}
 	}
 }
 
-// DeliveredAudio vrátí zvuk, který klient v daném režimu dostane ze stopy src.
-func DeliveredAudio(mode string, src model.Stream) *AudioFormat {
+// Výstup zvuku v HLS (Options.AudioCodec).
+const (
+	AudioCopy = "copy"
+	AudioAAC  = "aac" // stereo
+	AudioAC3  = "ac3" // 5.1
+)
+
+// hlsCopyAudio jsou kodeky, které jde při převodu obrazu kopírovat do fMP4
+// segmentů beze změny (a které klienti v HLS spolehlivě hrají).
+var hlsCopyAudio = []string{"aac", "ac3", "eac3"}
+
+// AudioCodec řekne, jak má HLS převod naložit se zvukem, aby klient dostal
+// d.AudioOut: kopírovat, nebo převést do AAC stereo či AC3 5.1.
+func (d Decision) AudioCodec() string {
+	if d.Mode == ModeRemux || d.AudioOut == nil {
+		return AudioCopy
+	}
+	for _, s := range d.Audio {
+		if d.AudioIndex != nil && s.Index == *d.AudioIndex {
+			if d.AudioOut.Codec == deref(s.Codec) && d.AudioOut.Channels == channelsOf(s) && d.Mode != ModeTranscodeAudio {
+				return AudioCopy
+			}
+		}
+	}
+	if d.AudioOut.Codec == AudioAC3 {
+		return AudioAC3
+	}
+	return AudioAAC
+}
+
+// DeliveredAudio vrátí zvuk, který klient s profilem p v daném režimu
+// dostane ze stopy src. Přímo a přebalením jde stopa beze změny. Převod
+// zvuku dělá pro klienta s 5.1 z vícekanálové stopy AC3 5.1, jinak AAC
+// stereo. Převod obrazu podporovaný zvuk kopíruje.
+func DeliveredAudio(mode string, src model.Stream, p Profile) *AudioFormat {
+	codec, ch := deref(src.Codec), channelsOf(src)
+	stereo := &AudioFormat{Codec: "aac", Channels: 2}
+	surround := p.Surround && ch > 2 && slices.Contains(p.Audio, "ac3")
 	switch mode {
-	case ModeTranscodeAudio, ModeTranscode:
-		return &AudioFormat{Codec: "aac", Channels: 2}
+	case ModeTranscodeAudio:
+		if surround {
+			return &AudioFormat{Codec: "ac3", Channels: min(ch, 6)}
+		}
+		return stereo
+	case ModeTranscode:
+		if slices.Contains(hlsCopyAudio, codec) && slices.Contains(p.Audio, codec) && (ch <= 2 || p.Surround) {
+			return &AudioFormat{Codec: codec, Channels: ch}
+		}
+		if surround {
+			return &AudioFormat{Codec: "ac3", Channels: min(ch, 6)}
+		}
+		return stereo
 	}
-	out := &AudioFormat{Codec: deref(src.Codec)}
-	if src.Channels != nil {
-		out.Channels = *src.Channels
+	return &AudioFormat{Codec: codec, Channels: ch}
+}
+
+// channelsOf vrátí počet kanálů stopy; neznámý se bere jako stereo.
+func channelsOf(s model.Stream) int {
+	if s.Channels == nil || *s.Channels <= 0 {
+		return 2
 	}
-	return out
+	return *s.Channels
 }
 
 // Decide vybere nejlevnější režim, ve kterém klient s profilem p soubor
-// přehraje. audio je požadovaný index zvukové stopy (nil = výchozí).
+// přehraje. audio je požadovaný index zvukové stopy (nil = podle profilu).
 func Decide(mf model.MediaFile, p Profile, audio *int) Decision {
-	d := Decision{Audio: []model.Stream{}, Subtitles: []SubtitleOption{}, Unsupported: []int{}, Reasons: []string{}}
+	return DecideAudio(mf, p, AudioChoice{Index: audio})
+}
+
+// DecideAudio je Decide s přáním ke zvuku (ruční stopa, preferovaný jazyk).
+func DecideAudio(mf model.MediaFile, p Profile, want AudioChoice) Decision {
+	d := Decision{Audio: []model.Stream{}, Subtitles: []SubtitleOption{}, Unsupported: []int{}, Reasons: []string{},
+		profile: p}
 
 	var audios []model.Stream
 	for _, s := range mf.Streams {
@@ -175,7 +255,7 @@ func Decide(mf model.MediaFile, p Profile, audio *int) Decision {
 	}
 	d.Audio = append(d.Audio, audios...)
 
-	chosen := chooseAudio(audios, audio)
+	chosen := chooseAudio(audios, want, p)
 	if chosen != nil {
 		idx := chosen.Index
 		d.AudioIndex = &idx
@@ -229,24 +309,89 @@ func Decide(mf model.MediaFile, p Profile, audio *int) Decision {
 	return d
 }
 
-// chooseAudio vybere zvukovou stopu: požadovanou, jinak výchozí, jinak první.
-func chooseAudio(audios []model.Stream, want *int) *model.Stream {
+// chooseAudio vybere zvukovou stopu: ruční volbu; jinak preferovaný jazyk
+// (bez něj jazyk výchozí stopy) a v něm stopu, kterou klient nejlépe přehraje
+// – klientovi s 5.1 vícekanálovou, ostatním stereo. Kvůli 5.1 se jazyk nikdy
+// nemění. Komentáře a audiopopis se vyberou jen ručně (nebo když nic jiného není).
+func chooseAudio(audios []model.Stream, want AudioChoice, p Profile) *model.Stream {
 	if len(audios) == 0 {
 		return nil
 	}
-	if want != nil {
+	if want.Index != nil {
 		for i := range audios {
-			if audios[i].Index == *want {
+			if audios[i].Index == *want.Index {
 				return &audios[i]
 			}
 		}
 	}
-	for i := range audios {
-		if audios[i].IsDefault {
-			return &audios[i]
+	var main []int
+	for i, s := range audios {
+		if !s.IsComment && !s.IsVisualImpaired {
+			main = append(main, i)
 		}
 	}
-	return &audios[0]
+	if len(main) == 0 {
+		for i := range audios {
+			main = append(main, i)
+		}
+	}
+
+	lang, found := languageOf(want.Language), false
+	if lang != "" {
+		for _, i := range main {
+			found = found || languageOf(deref(audios[i].Language)) == lang
+		}
+	}
+	if !found {
+		ref := main[0]
+		for _, i := range main {
+			if audios[i].IsDefault {
+				ref = i
+				break
+			}
+		}
+		lang = languageOf(deref(audios[ref].Language))
+	}
+
+	best := -1
+	for _, i := range main {
+		if languageOf(deref(audios[i].Language)) != lang {
+			continue
+		}
+		if best < 0 || betterAudio(audios[i], audios[best], p) {
+			best = i
+		}
+	}
+	return &audios[best]
+}
+
+// betterAudio řekne, jestli je stopa a pro klienta lepší než b (při shodě
+// vyhrává dřívější, protože se volá v pořadí souboru).
+func betterAudio(a, b model.Stream, p Profile) bool {
+	if sa, sb := slices.Contains(p.Audio, deref(a.Codec)), slices.Contains(p.Audio, deref(b.Codec)); sa != sb {
+		return sa
+	}
+	ca, cb := channelsOf(a), channelsOf(b)
+	if p.Surround {
+		if ca != cb {
+			return ca > cb
+		}
+	} else if (ca <= 2) != (cb <= 2) {
+		return ca <= 2
+	}
+	return a.IsDefault && !b.IsDefault
+}
+
+// languageOf sjednotí kód jazyka (cze, ces, cs → cs); neznámý vrátí malými
+// písmeny, prázdný zůstane prázdný.
+func languageOf(s string) string {
+	if n := scanner.NormalizeLanguage(s); n != "" {
+		return n
+	}
+	if l := strings.ToLower(strings.TrimSpace(s)); l != "und" {
+		return l
+	}
+	return ""
 }
 
 // tenBitH264 – 10bitové H.264 (Hi10P) prohlížeče nedekódují.

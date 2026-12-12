@@ -201,10 +201,10 @@ export function useWatchlist() {
  * Rozhodnutí o přehrávání. Nekešuje se: adresy nesou token s omezenou
  * platností a server při každém dotazu ověří stav souboru.
  */
-export function usePlayback(mediaId: string | undefined, profile: string, audio?: number, mode?: string) {
+export function usePlayback(mediaId: string | undefined, profile: string, audio?: number, mode?: string, lang?: string) {
   return useQuery({
-    queryKey: [...queryKeys.playback(mediaId ?? '', audio), profile, mode ?? null],
-    queryFn: () => getPlayback(mediaId!, { profile, audio, mode: mode as PlaybackMode | undefined }),
+    queryKey: [...queryKeys.playback(mediaId ?? '', audio), profile, mode ?? null, lang ?? null],
+    queryFn: () => getPlayback(mediaId!, { profile, audio, mode: mode as PlaybackMode | undefined, lang }),
     enabled: Boolean(mediaId),
     staleTime: Infinity,
     gcTime: 0,

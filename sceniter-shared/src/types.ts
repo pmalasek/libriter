@@ -278,6 +278,9 @@ export interface Stream {
   channels?: number
   is_default: boolean
   is_forced: boolean
+  /** Komentář (režiséra apod.) a audiopopis; zvuk s nimi se sám nevybírá. */
+  is_comment?: boolean
+  is_visual_impaired?: boolean
 }
 
 export interface ExternalSubtitle {
@@ -555,7 +558,8 @@ export type PlaybackClient =
   | 'web_other'
 
 /** Proč přehrávač hraje v daném režimu: rozhodl server, nebo přešel po chybě. */
-export type PlaybackModeReason = 'server' | 'client_error'
+/** Proč běží režim / stopa: rozhodnutí serveru, eskalace po chybě, náhradní stereo stopa po chybě. */
+export type PlaybackModeReason = 'server' | 'client_error' | 'audio_fallback'
 
 /** Kontext přehrání, který se posílá se zápisem pozice. */
 export interface PlaybackContext {
@@ -933,6 +937,8 @@ export interface TranscodeSession {
   user_id: string
   media_id: string
   mode: PlaybackMode
+  /** Výstup zvuku: kopie, AAC stereo, nebo AC3 5.1 (chybí u staršího serveru). */
+  audio_out?: 'copy' | 'aac' | 'ac3'
   source?: {
     container?: string
     video_codec?: string

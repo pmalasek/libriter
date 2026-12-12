@@ -90,13 +90,24 @@ export interface Prefs {
   subtitleSize: SubtitleSize
   /** Android TV: propouštět AC3/E-AC3 (5.1) bez převodu na stereo na serveru. */
   surround: boolean
+  /** Apple TV: vždy stereo stopa místo 5.1 (bez Dolby TV či receiveru). */
+  forceStereo: boolean
+  /** Preferovaný jazyk zvuku: jazyk naposledy ručně vybrané stopy. */
+  audioLanguage?: string
   /** Zvolené řazení podle ID knihovny. */
   librarySort: Record<string, Sort>
   /** Směr řazení podle ID knihovny; chybí = přirozený směr klíče (SORT_DIR). */
   librarySortDir: Record<string, SortDir>
 }
 
-export const defaultPrefs: Prefs = { subtitles: 'off', subtitleSize: 'medium', surround: false, librarySort: {}, librarySortDir: {} }
+export const defaultPrefs: Prefs = {
+  subtitles: 'off',
+  subtitleSize: 'medium',
+  surround: false,
+  forceStereo: false,
+  librarySort: {},
+  librarySortDir: {},
+}
 
 export async function loadPrefs(): Promise<Prefs> {
   try {
@@ -109,6 +120,8 @@ export async function loadPrefs(): Promise<Prefs> {
       ...defaultPrefs,
       ...stored,
       surround: typeof stored.surround === 'boolean' ? stored.surround : defaultPrefs.surround,
+      forceStereo: typeof stored.forceStereo === 'boolean' ? stored.forceStereo : defaultPrefs.forceStereo,
+      audioLanguage: typeof stored.audioLanguage === 'string' && stored.audioLanguage ? stored.audioLanguage : undefined,
       librarySort,
       librarySortDir,
     }

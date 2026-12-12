@@ -30,6 +30,7 @@ import {
   setAspectRatio,
   shiftVtt,
   shouldSeekTo,
+  stereoFallback,
   stopUrlFromVariant,
   trackLabel,
   variantUrlFromMaster,
@@ -56,7 +57,7 @@ import {
 import { cn } from 'core-web/src/lib/utils'
 import { saveProgress, usePlayback } from '@/api/hooks'
 import { PlayerSeekBar, PlayerVolume } from './PlayerSeekBar'
-import { detectClient, detectProfile, deviceId, hasNativeHls } from './profile'
+import { audioLanguage, detectClient, detectProfile, deviceId, hasNativeHls, rememberAudioLanguage } from './profile'
 
 type HlsInstance = import('hls.js/light').default
 
@@ -110,6 +111,7 @@ export function VideoPlayer({
   const qc = useQueryClient()
   const [profile] = useState(detectProfile)
   const [client] = useState(detectClient)
+  const [lang] = useState(audioLanguage)
   const [audio, setAudio] = useState<number | undefined>()
   const [mode, setMode] = useState<PlaybackMode | undefined>()
   const [subtitleKey, setSubtitleKey] = useState('')
@@ -124,7 +126,7 @@ export function VideoPlayer({
   const [chrome, setChrome] = useState(true)
   const [countdown, setCountdown] = useState<number | null>(null)
 
-  const playback = usePlayback(mediaId, profile, audio, mode)
+  const playback = usePlayback(mediaId, profile, audio, mode, lang)
   const pb = playback.data
 
   // Ruční poměr stran platí hned; undefined = podle rozhodnutí ze serveru.
@@ -174,6 +176,8 @@ export function VideoPlayer({
   useEffect(() => {
     modeRef.current = mode
   }, [mode])
+  // Po chybě vícekanálového zvuku hraje náhradní stereo stopa (jednou za titul).
+  const fallbackRef = useRef(false)
   const reportError = useCallback(
     (code: PlaybackErrorRequest['code'], from: PlaybackMode) => {
       void reportPlaybackError({
@@ -218,7 +222,7 @@ export function VideoPlayer({
             client.client,
             client.version,
             current,
-            modeRef.current ? 'client_error' : 'server',
+            modeRef.current ? 'client_error' : fallbackRef.current ? 'audio_fallback' : 'server',
           ),
         },
         opts.keepalive,
@@ -255,6 +259,17 @@ export function VideoPlayer({
 
   const escalate = useCallback(
     (from: PlaybackMode) => {
+      // Vícekanálový zvuk mohl selhat sám: nejdřív stereo stopa stejného
+      // jazyka ve stejném režimu, až potom dražší režim.
+      const alt = !fallbackRef.current && pbRef.current ? stereoFallback(pbRef.current) : undefined
+      if (alt !== undefined) {
+        reportError('escalate', from)
+        seekTo.current = currentPosition()
+        void save()
+        fallbackRef.current = true
+        setAudio(alt)
+        return
+      }
       const nextMode = escalateMode(from, pbRef.current?.transcoding_available ?? false)
       if (!nextMode) {
         reportError('failed', from)
@@ -912,7 +927,9 @@ export function VideoPlayer({
                     seekTo.current = currentPosition()
                     // Odkoukaný čas se zapíše ještě pod dosavadní stopou.
                     void save()
-                    setAudio(Number(v))
+                    const index = Number(v)
+                    rememberAudioLanguage(audioTracks.find((s) => s.index === index)?.language)
+                    setAudio(index)
                   }}
                 >
                   {audioTracks.map((s) => (

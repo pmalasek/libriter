@@ -87,8 +87,20 @@ function SettingsTV() {
         </View>
       </Section>
 
-      {/* Apple TV (AVPlayer) umí AC3/E-AC3 vždy; na Android TV záleží na
+      {/* Apple TV (AVPlayer) umí AC3/E-AC3 vždy a 5.1 bere, kdykoli ho video
+          v daném jazyce má; jde jen vynutit stereo. Na Android TV záleží na
           podpoře TV či receiveru, proto je průchod 5.1 volitelný (výchozí vypnuto). */}
+      {Platform.OS === 'ios' && isTV ? (
+        <Section title={t('video.tv.settings.audio')}>
+          <View style={styles.options}>
+            <Button label={t('video.tv.settings.stereoAuto')} selected={!prefs.forceStereo} onPress={() => update({ forceStereo: false })} />
+            <Button label={t('video.tv.settings.stereoForce')} selected={prefs.forceStereo} onPress={() => update({ forceStereo: true })} />
+          </View>
+          <T variant="small" dim style={styles.hint}>
+            {t('video.tv.settings.stereoHint')}
+          </T>
+        </Section>
+      ) : null}
       {Platform.OS === 'android' ? (
         <Section title={t('video.tv.settings.audio')}>
           <T dim style={styles.label}>
