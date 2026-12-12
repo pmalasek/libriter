@@ -72,6 +72,7 @@ func (p *Product) Init(d product.Deps) error {
 	deps.Watching = service.NewWatching(store, d.Users)
 
 	if cfg.Enabled() {
+		deps.Resources = service.NewResourceMonitor(d.Ctx, store)
 		if err := os.MkdirAll(cfg.ImageRoot, 0o755); err != nil {
 			slog.Warn("SCENITER_IMAGE_ROOT nejde vytvořit", "path", cfg.ImageRoot, "err", err)
 		}

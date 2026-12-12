@@ -39,9 +39,24 @@ func TestManagerModes(t *testing.T) {
 			m := NewManager(t.TempDir(), 1, 1, time.Minute)
 			m.Start(ctx)
 			user := uuid.New()
-			s, err := m.Open(Options{UserID: user, MediaID: uuid.New(), Path: src, Mode: mode, Duration: 8})
+			mf := media("matroska", "h264", "ac3")
+			mf.Width, mf.Height = new(320), new(240)
+			s, err := m.Open(Options{UserID: user, MediaID: uuid.New(), Path: src, Mode: mode, Duration: 8,
+				Source: HLSSource(&mf, nil), MaxHeight: 180})
 			if err != nil {
 				t.Fatal(err)
+			}
+			list := m.List()
+			if len(list) != 1 || list[0].Mode != mode || list[0].Source.VideoCodec != "h264" ||
+				list[0].Source.Audio == nil || deref(list[0].Source.Audio.Codec) != "ac3" {
+				t.Fatalf("údaje převodu: %+v", list)
+			}
+			wantHeight := 0
+			if mode == ModeTranscode {
+				wantHeight = 180
+			}
+			if list[0].TargetHeight != wantHeight {
+				t.Fatalf("cílová výška %d, chci %d", list[0].TargetHeight, wantHeight)
 			}
 			if _, err := m.Open(Options{UserID: uuid.New(), MediaID: uuid.New(), Path: src, Mode: mode}); err != ErrBusy {
 				t.Fatalf("druhý převod nad limit: %v", err)
@@ -74,6 +89,33 @@ func TestManagerModes(t *testing.T) {
 				t.Fatal("adresář převodu zůstal")
 			}
 		})
+	}
+}
+
+func TestHLSSource(t *testing.T) {
+	mf := media("matroska", "hevc", "aac", "dts")
+	mf.Streams[2].Index = 4
+	mf.Streams[2].IsDefault = true
+	mf.Streams[2].Language = s("ces")
+	mf.Streams[2].Channels = new(6)
+	if src := HLSSource(&mf, nil); src.Audio == nil || src.Audio.Index != 1 {
+		t.Fatalf("bez indexu má -map 0:a:0? vybrat první stopu: %+v", src)
+	}
+	src := HLSSource(&mf, new(4))
+	if src.Audio == nil || deref(src.Audio.Codec) != "dts" || deref(src.Audio.Language) != "ces" ||
+		src.Audio.Channels == nil || *src.Audio.Channels != 6 {
+		t.Fatalf("vybraná stopa: %+v", src.Audio)
+	}
+	if src := HLSSource(&mf, new(3)); src.Audio != nil || src.NoAudio {
+		t.Fatal("neznámý index nesmí zobrazit jinou stopu")
+	}
+	mf.Streams = nil
+	if HLSSource(&mf, nil).NoAudio {
+		t.Fatal("neprozkoumaný soubor nemusí být bez zvuku")
+	}
+	mf.ProbedAt = new(time.Now())
+	if !HLSSource(&mf, nil).NoAudio {
+		t.Fatal("chybí příznak souboru bez zvuku")
 	}
 }
 

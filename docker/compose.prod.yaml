@@ -24,6 +24,9 @@ services:
     # odstraní jen po mezeře – po tabulátoru zůstane součástí hodnoty.
     env_file: .env
     environment:
+      # Samostatné limity pro plný převod obrazu a pro přebalení či převod zvuku.
+      TRANSCODE_MAX_SESSIONS: "3"
+      TRANSCODE_MAX_LIGHT_SESSIONS: "12"
       # UMASK=0000 (dříve UMask=0000 v systemd unitu) ovlivňuje jen práva
       # nově vytvořených souborů a složek; nic nemění na 777:
       #  - složky, které aplikace založí (autor/kniha v knihovně, obálky),

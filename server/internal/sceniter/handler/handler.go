@@ -53,6 +53,7 @@ type Deps struct {
 	Libs      *service.Libraries
 	Scanner   *scanner.Scanner // nil, když je Sceniter vypnutý
 	HLS       *stream.Manager
+	Resources *service.ResourceMonitor
 	Subs      *stream.Subtitles
 	Auth      *coreservice.AuthService
 	Audit     *coreservice.AuditService
@@ -184,6 +185,7 @@ func (h *Handler) Routes(r chi.Router) {
 					r.Post("/admin/trash/delete", h.DeleteTrash)
 					r.Post("/admin/trash/empty", h.EmptyTrash)
 					r.Get("/admin/stats", h.Stats)
+					r.Get("/admin/resources", h.ResourceHistory)
 					r.Get("/admin/watching", h.WatchingOverview)
 					r.Get("/admin/watching/{userId}", h.WatchingUser)
 					r.Get("/admin/transcode", h.TranscodeSessions)

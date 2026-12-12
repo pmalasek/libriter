@@ -568,6 +568,25 @@ export interface SceniterScannerStatus {
   ffprobe: boolean
 }
 
+export interface ResourceSample {
+  at: number // Unix ms
+  cpu_percent?: number
+  memory_bytes?: number
+  rx_bytes_sec?: number
+  tx_bytes_sec?: number
+}
+
+export type ResourcePeriod = 'live' | 'today' | 'week' | 'month' | 'year'
+
+export interface ResourceHistory {
+  from: number
+  to: number
+  step: number // ms
+  scope: 'host' | 'container' | 'unavailable'
+  memory_total?: number
+  samples: ResourceSample[]
+}
+
 export interface SceniterStats {
   library: {
     movies: number
@@ -654,6 +673,15 @@ export interface TranscodeSession {
   user_id: string
   media_id: string
   mode: PlaybackMode
+  source?: {
+    container?: string
+    video_codec?: string
+    width?: number
+    height?: number
+    audio?: Stream
+    no_audio?: boolean
+  }
+  target_height?: number
   started_at: string
   last_access: string
   running: boolean

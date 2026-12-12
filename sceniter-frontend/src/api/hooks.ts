@@ -29,6 +29,8 @@ import {
   type MovieSummary,
   type PlaybackMode,
   type RefreshStatus,
+  type ResourceHistory,
+  type ResourcePeriod,
   type SceniterConfig,
   type SceniterStats,
   type ShowIssue,
@@ -363,6 +365,20 @@ export function useSetMatchState() {
 }
 
 // ---- administrace ----
+
+export function useAdminResources(period: ResourcePeriod) {
+  return useQuery({
+    queryKey: queryKeys.adminResources(period),
+    queryFn: () => {
+      const params = new URLSearchParams({ period })
+      if (period === 'today') params.set('midnight', String(new Date().setHours(0, 0, 0, 0)))
+      return apiFetch<ResourceHistory>(`${BASE}/admin/resources?${params}`)
+    },
+    refetchInterval: (query) => query.state.data?.scope === 'unavailable' ? false : period === 'live' ? 5000 : 60_000,
+    refetchIntervalInBackground: false,
+    retry: false,
+  })
+}
 
 export function useAdminStats() {
   return useQuery({

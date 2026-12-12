@@ -224,6 +224,30 @@ Platí novější záznam (`recorded_at`), takže starší událost z jiného za
 novější pozici nepřepíše. Dokoukáno je od 90 % délky nebo méně než 3 minuty
 před koncem.
 
+## Vytížení a převody v administraci
+
+Na `/admin` jsou grafy CPU, využité paměti a rychlosti příjmu a odesílání dat.
+V Dockeru s cgroup v2 ukazují společný kontejner Libriteru a Sceniteru včetně
+FFmpegu. Sto procent CPU odpovídá celé dostupné kapacitě včetně případné
+kvóty. Od paměti se odečítá neaktivní souborová cache. Mimo kontejner se
+na Linuxu měří celý stroj. Síť nezahrnuje loopback.
+
+| Období | Jeden bod |
+|---|---|
+| Živě (posledních 5 minut) | měření každých 5 sekund |
+| Dnes od půlnoci podle prohlížeče | průměr za 5 minut |
+| Posledních 7 dní | hodinový průměr |
+| Posledních 30 dní | průměr za 3 hodiny |
+| Posledních 365 dní | denní průměr (UTC) |
+
+Živá řada je v paměti. Server průběžně ukládá souhrny do SQLite i při
+zavřené administraci, zpravidla jednou za minutu. Historie začíná nasazením
+této verze. Neúplné intervaly obsahují průměr jen z dostupných měření.
+
+Na `/admin/transcode` je u každého titulu vidět přebalení, převod samotného
+zvuku nebo převod obrazu, včetně vybrané zvukové stopy a cílových formátů.
+Stav „Hotovo“ znamená, že FFmpeg doběhl, ale přehrávač může dál číst segmenty.
+
 ## API
 
 Vše pod `/api/v1/sceniter`. Přehrávací cesty nesou streamovací token v adrese
@@ -262,7 +286,8 @@ Vše pod `/api/v1/sceniter`. Přehrávací cesty nesou streamovací token v adre
 | `POST /admin/metadata/match-all`, `GET /admin/metadata/match` | admin | Automatické párování, jeho průběh |
 | `POST /admin/metadata/refresh-all`, `GET /admin/metadata/refresh` | admin | Obnova metadat spárovaných titulů, její průběh |
 | `GET /admin/library/unmatched`, `GET /admin/stats` | admin | Nespárované tituly, statistiky |
-| `GET /admin/transcode`, `DELETE /admin/transcode/{session}` | admin | Běžící převody |
+| `GET /admin/resources?period=live\|today\|week\|month\|year` | admin | Vytížení, pro dnešek volitelně `midnight` v unixových milisekundách |
+| `GET /admin/transcode`, `DELETE /admin/transcode/{session}` | admin | Převody, vstupní stopy a stav FFmpegu |
 | `GET /admin/watching` | admin | Přehled sledování po uživatelích: celkový čas, počet titulů, poslední sledování |
 | `GET /admin/watching/{userId}?days=90` | admin | Sledování jednoho uživatele po dnech: titul (u epizody seriál, řada a díl), sekundy, první a poslední čas |
 

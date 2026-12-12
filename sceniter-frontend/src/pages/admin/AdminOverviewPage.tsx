@@ -7,6 +7,7 @@ import { ErrorState } from 'core-web/src/components/ErrorState'
 import { Button } from 'core-web/src/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from 'core-web/src/components/ui/card'
 import { useAdminAction, useAdminStats, useMatchStatus, useRefreshStatus } from '@/api/hooks'
+import { ResourceCharts } from './ResourceCharts'
 
 function Stat({ label, value }: { label: string; value: string | number }) {
   return (
@@ -44,6 +45,8 @@ export function AdminOverviewPage() {
         <Stat label={t('video.admin.stats.size')} value={formatBytes(lib.total_bytes)} />
         <Stat label={t('video.admin.stats.unmatched')} value={unmatched} />
       </div>
+
+      <ResourceCharts />
 
       <div className="grid gap-6 lg:grid-cols-2">
         <Card>

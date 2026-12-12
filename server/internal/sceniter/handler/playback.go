@@ -177,15 +177,13 @@ func (h *Handler) Master(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	opts := stream.Options{UserID: user, MediaID: mf.ID, Path: abs, Mode: mode, Audio: intQuery(r, "audio"),
-		MaxHeight: h.MaxHeight, HEVC: mf.VideoCodec != nil && *mf.VideoCodec == "hevc"}
+		MaxHeight: h.MaxHeight}
+	opts.Source = stream.HLSSource(mf, opts.Audio)
 	if mf.DurationSec != nil {
 		opts.Duration = *mf.DurationSec
 	}
 	if mf.Bitrate != nil {
 		opts.Bitrate = *mf.Bitrate
-	}
-	if mf.Width != nil && mf.Height != nil {
-		opts.Width, opts.Height = *mf.Width, *mf.Height
 	}
 	if v, err := strconv.ParseFloat(r.URL.Query().Get("start"), 64); err == nil && v > 0 && !math.IsInf(v, 0) &&
 		(opts.Duration <= 0 || v < opts.Duration) {
@@ -213,8 +211,8 @@ func (h *Handler) Master(w http.ResponseWriter, r *http.Request) {
 	b.WriteString("#EXTM3U\n#EXT-X-VERSION:7\n#EXT-X-INDEPENDENT-SEGMENTS\n")
 	fmt.Fprintf(&b, "#EXT-X-SESSION-DATA:DATA-ID=\"cz.sceniter.start\",VALUE=\"%.3f\"\n", s.Start)
 	fmt.Fprintf(&b, "#EXT-X-STREAM-INF:BANDWIDTH=%d", bandwidth)
-	if opts.Width > 0 && opts.Height > 0 && mode != stream.ModeTranscode {
-		fmt.Fprintf(&b, ",RESOLUTION=%dx%d", opts.Width, opts.Height)
+	if opts.Source.Width > 0 && opts.Source.Height > 0 && mode != stream.ModeTranscode {
+		fmt.Fprintf(&b, ",RESOLUTION=%dx%d", opts.Source.Width, opts.Source.Height)
 	}
 	fmt.Fprintf(&b, "\n%s/hls/%s/index.m3u8?t=%s\n", apiBase, s.ID, url.QueryEscape(r.URL.Query().Get("t")))
 

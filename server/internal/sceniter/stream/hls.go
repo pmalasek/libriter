@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+
+	"mediater/internal/sceniter/model"
 )
 
 var (
@@ -45,13 +47,45 @@ type Options struct {
 	Audio     *int // index zvukové stopy v souboru
 	Duration  float64
 	Bitrate   int64
-	Width     int
-	Height    int
+	Source    SourceInfo
 	MaxHeight int
-	HEVC      bool // obraz je HEVC – Safari chce tag hvc1
 	// Start (s) je místo, od kterého má přebalení nebo převod zvuku začít
 	// (skok mimo už hotovou část). Plný převod skáče po segmentech sám.
 	Start float64
+}
+
+// SourceInfo zachycuje vstup při otevření HLS, bez cesty k souboru.
+type SourceInfo struct {
+	Container  string        `json:"container,omitempty"`
+	VideoCodec string        `json:"video_codec,omitempty"`
+	Width      int           `json:"width,omitempty"`
+	Height     int           `json:"height,omitempty"`
+	Audio      *model.Stream `json:"audio,omitempty"`
+	NoAudio    bool          `json:"no_audio,omitempty"`
+}
+
+func HLSSource(mf *model.MediaFile, audio *int) SourceInfo {
+	src := SourceInfo{Container: deref(mf.Container), VideoCodec: deref(mf.VideoCodec)}
+	if mf.Width != nil && mf.Height != nil {
+		src.Width, src.Height = *mf.Width, *mf.Height
+	}
+	// Stejně jako -map ve ffmpegArgs: konkrétní index, jinak první zvuk
+	// v pořadí souboru (nemusí mít příznak default).
+	for _, track := range mf.Streams {
+		if track.Kind == "audio" && (audio == nil || track.Index == *audio) {
+			src.Audio = &track
+			return src
+		}
+	}
+	src.NoAudio = audio == nil && mf.ProbedAt != nil && mf.ProbeError == nil
+	return src
+}
+
+func (o Options) maxHeight() int {
+	if o.MaxHeight > 0 {
+		return o.MaxHeight
+	}
+	return 1080
 }
 
 // Session je jeden běžící (nebo doběhlý) převod do HLS.
@@ -86,15 +120,17 @@ type Session struct {
 
 // SessionInfo je snímek session pro administraci.
 type SessionInfo struct {
-	ID         string    `json:"id"`
-	UserID     uuid.UUID `json:"user_id"`
-	MediaID    uuid.UUID `json:"media_id"`
-	Mode       string    `json:"mode"`
-	StartedAt  time.Time `json:"started_at"`
-	LastAccess time.Time `json:"last_access"`
-	Start      float64   `json:"start,omitempty"`
-	Running    bool      `json:"running"`
-	Error      string    `json:"error,omitempty"`
+	ID           string     `json:"id"`
+	UserID       uuid.UUID  `json:"user_id"`
+	MediaID      uuid.UUID  `json:"media_id"`
+	Mode         string     `json:"mode"`
+	Source       SourceInfo `json:"source"`
+	TargetHeight int        `json:"target_height,omitempty"`
+	StartedAt    time.Time  `json:"started_at"`
+	LastAccess   time.Time  `json:"last_access"`
+	Start        float64    `json:"start,omitempty"`
+	Running      bool       `json:"running"`
+	Error        string     `json:"error,omitempty"`
 }
 
 // Manager spouští a uklízí převody do HLS.
@@ -345,7 +381,11 @@ func (m *Manager) List() []SessionInfo {
 	for _, s := range m.sessions {
 		s.mu.Lock()
 		info := SessionInfo{ID: s.ID, UserID: s.UserID, MediaID: s.MediaID, Mode: s.Mode,
+			Source:    s.opts.Source,
 			StartedAt: s.StartedAt, LastAccess: s.lastAccess, Start: s.Start, Running: s.running()}
+		if s.Mode == ModeTranscode {
+			info.TargetHeight = min(info.Source.Height, s.opts.maxHeight())
+		}
 		if s.err != nil {
 			info.Error = s.err.Error()
 		}
@@ -448,14 +488,10 @@ func ffmpegArgs(o Options, dir string, start int, from float64) []string {
 	case ModeTranscodeAudio:
 		args = append(args, "-c:v", "copy", "-c:a", "aac", "-ac", "2", "-b:a", "192k")
 	case ModeTranscode:
-		maxH := o.MaxHeight
-		if maxH <= 0 {
-			maxH = 1080
-		}
 		args = append(args,
 			"-c:v", "libx264", "-preset", "veryfast", "-crf", "22", "-profile:v", "high", "-pix_fmt", "yuv420p",
 			"-maxrate", "8M", "-bufsize", "16M",
-			"-vf", fmt.Sprintf("scale=-2:'min(%d,ih)'", maxH),
+			"-vf", fmt.Sprintf("scale=-2:'min(%d,ih)'", o.maxHeight()),
 			// Klíčový snímek přesně na hranici segmentu: segmenty pak sedí na
 			// syntetický playlist a skok dopředu jde restartem od segmentu.
 			"-force_key_frames", fmt.Sprintf("expr:gte(t,n_forced*%d)", segmentSeconds),
@@ -465,7 +501,7 @@ func ffmpegArgs(o Options, dir string, start int, from float64) []string {
 			args = append(args, "-output_ts_offset", strconv.Itoa(start*segmentSeconds))
 		}
 	}
-	if o.HEVC && o.Mode != ModeTranscode {
+	if o.Source.VideoCodec == "hevc" && o.Mode != ModeTranscode {
 		args = append(args, "-tag:v", "hvc1")
 	}
 	args = append(args,

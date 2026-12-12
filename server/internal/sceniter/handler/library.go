@@ -939,6 +939,26 @@ func (h *Handler) Stats(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+// GET /sceniter/admin/resources
+func (h *Handler) ResourceHistory(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	var midnight time.Time
+	q := r.URL.Query()
+	if raw := q.Get("midnight"); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "validation.invalid", "neplatný začátek dne")
+			return
+		}
+		midnight = time.UnixMilli(n)
+	}
+	history, err := h.Resources.History(r.Context(), q.Get("period"), midnight)
+	if writeStoreError(w, err, "sceniter.not_found") {
+		return
+	}
+	writeJSON(w, http.StatusOK, history)
+}
+
 // transcodeRow je převod v administraci i s tím, kdo a co převádí.
 type transcodeRow struct {
 	stream.SessionInfo

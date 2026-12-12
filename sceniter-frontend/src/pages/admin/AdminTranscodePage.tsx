@@ -1,7 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import { Link } from 'react-router'
 import { toast } from 'sonner'
-import { episodeCode, formatDateTime, type TranscodeSession } from 'sceniter-shared'
+import { episodeCode, formatDateTime, languageCode, languageName, type TranscodeSession } from 'sceniter-shared'
 import { EmptyState } from 'core-web/src/components/EmptyState'
 import { ErrorState } from 'core-web/src/components/ErrorState'
 import { Button } from 'core-web/src/components/ui/button'
@@ -35,6 +35,60 @@ function TitleCell({ title }: { title: TranscodeSession['title'] }) {
     )
   }
   return <span className="text-muted-foreground">{t('video.admin.transcode.unknownTitle')}</span>
+}
+
+function codecName(codec?: string) {
+  switch (codec) {
+    case 'h264': return 'H.264'
+    case 'hevc': return 'HEVC'
+    case 'ac3': return 'AC-3'
+    case 'eac3': return 'E-AC-3'
+    default: return codec?.toUpperCase()
+  }
+}
+
+function ConversionCell({ session }: { session: TranscodeSession }) {
+  const { t } = useTranslation()
+  const { mode, source, target_height, running, error } = session
+  const audio = source?.audio
+  const encodeVideo = mode === 'transcode'
+  const encodeAudio = !source?.no_audio && (encodeVideo || mode === 'transcode_audio')
+  const label = encodeVideo
+    ? encodeAudio ? t('video.admin.transcode.videoAudio') : t('video.admin.transcode.videoOnly')
+    : encodeAudio ? t('video.admin.transcode.audioOnly') : t('video.admin.transcode.remux')
+  const container = source?.container === 'matroska' ? 'MKV' : source?.container?.toUpperCase()
+  const unknown = t('video.admin.transcode.unknown')
+  const copy = t('video.admin.transcode.copy')
+  const videoInput = [codecName(source?.video_codec) || unknown,
+    source?.width && source.height ? `${source.width}×${source.height}` : null].filter(Boolean).join(' ')
+  const audioInput = [
+    languageName(languageCode(audio?.language)),
+    codecName(audio?.codec) || unknown,
+    audio?.channels ? t('video.detail.channels', { count: audio.channels }) : null,
+  ].filter(Boolean).join(' · ')
+
+  return (
+    <div className="space-y-1 text-xs">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-sm font-medium">{label}</span>
+        <span className={error ? 'text-destructive' : running ? 'text-primary' : 'text-muted-foreground'}>
+          {error ? t('video.admin.transcode.failed') : running ? t('video.admin.transcode.running') : t('video.admin.transcode.finished')}
+        </span>
+      </div>
+      <p className="text-muted-foreground">{container && `${container} → `}HLS (fMP4)</p>
+      <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1">
+        <dt className="text-muted-foreground">{t('video.admin.transcode.video')}</dt>
+        <dd>{videoInput} {encodeVideo ? `→ H.264${target_height ? ` ${target_height}p` : ''}` : `· ${copy}`}</dd>
+        <dt className="text-muted-foreground">{t('video.admin.transcode.audio')}</dt>
+        <dd>
+          {source?.no_audio
+            ? t('video.admin.transcode.noAudio')
+            : <>{audioInput} {encodeAudio ? '→ AAC stereo · 192 kb/s' : `· ${copy}`}</>}
+        </dd>
+      </dl>
+      {error && <p className="max-w-sm wrap-anywhere whitespace-pre-wrap text-destructive">{error}</p>}
+    </div>
+  )
 }
 
 export function AdminTranscodePage() {
@@ -76,9 +130,8 @@ export function AdminTranscodePage() {
                   <span className="text-muted-foreground">—</span>
                 )}
               </TableCell>
-              <TableCell>
-                {t(`video.player.mode.${s.mode}`)}
-                {s.error ? <p className="text-xs text-destructive">{s.error}</p> : null}
+              <TableCell className="min-w-64 whitespace-normal">
+                <ConversionCell session={s} />
               </TableCell>
               <TableCell>{formatDateTime(s.started_at)}</TableCell>
               <TableCell>{formatDateTime(s.last_access)}</TableCell>
