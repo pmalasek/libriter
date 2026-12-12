@@ -239,7 +239,7 @@ Vše pod `/api/v1/sceniter`. Přehrávací cesty nesou streamovací token v adre
 | `GET /movies/{id}/similar`, `/shows/{id}/similar` | reader | Podobné tituly (stejná knihovna, společné žánry) |
 | `GET /people/{id}` | reader | Osoba a její filmy a seriály v knihovně |
 | `GET /genres`, `/search?q=` | reader | Žánry, hledání (tituly i osoby) |
-| `GET /media/{id}/playback?profile=&audio=&mode=` | reader | Rozhodnutí o přehrávání a adresy |
+| `GET /media/{id}/playback?profile=&audio=&mode=&surround=` | reader | Rozhodnutí o přehrávání a adresy (`surround=1` povolí AC3/E-AC3 u `androidtv`) |
 | `GET /media/{id}/stream?t=` | token | Soubor tak, jak je (Range) |
 | `GET /media/{id}/hls/master.m3u8?t=&mode=&audio=` | token | Spustí převod, master playlist |
 | `GET /hls/{session}/{file}?t=` | token | Media playlist, `init.mp4`, segmenty |
@@ -373,7 +373,10 @@ s `Retry-After`.
 eskalace režimu při chybě, keepalive převodu, ukládání pozice. U přebalení
 čeká televize s pokračováním, až playlist k místu dojede. Titulky vykresluje
 aplikace sama z WebVTT (AVPlayer externí titulky k přímo přehrávanému souboru
-neumí), takže vypadají na obou platformách stejně.
+neumí), takže vypadají na obou platformách stejně. Na Android TV lze v
+Nastavení zapnout **Prostorový zvuk (AC3 / E-AC3)** (výchozí vypnuto), který
+pošle `surround=1` a pustí Dolby Digital 5.1 přímo do TV či receiveru bez
+převodu na stereo.
 
 ## Nasazení na helpdesk24.works
 

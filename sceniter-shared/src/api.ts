@@ -107,11 +107,16 @@ export async function getWatchlist(o: Opts = {}): Promise<WatchlistItem[]> {
  */
 export function getPlayback(
   mediaId: string,
-  p: { profile: string; audio?: number; mode?: PlaybackMode },
+  p: { profile: string; audio?: number; mode?: PlaybackMode; surround?: boolean },
   o: Opts = {},
 ): Promise<Playback> {
   return apiFetch<Playback>(
-    `${BASE}/media/${mediaId}/playback${params({ profile: p.profile, audio: p.audio?.toString(), mode: p.mode })}`,
+    `${BASE}/media/${mediaId}/playback${params({
+      profile: p.profile,
+      audio: p.audio?.toString(),
+      mode: p.mode,
+      surround: p.surround ? '1' : undefined,
+    })}`,
     o,
   )
 }

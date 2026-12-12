@@ -45,7 +45,7 @@ type subtitleTrack struct {
 	URL string `json:"url"`
 }
 
-// GET /sceniter/media/{id}/playback?profile=web|safari|tvos|androidtv&audio=<index>&mode=<vynutit režim>
+// GET /sceniter/media/{id}/playback?profile=web|safari|tvos|androidtv&audio=<index>&mode=<vynutit režim>&surround=1
 func (h *Handler) Playback(w http.ResponseWriter, r *http.Request) {
 	id, ok := parseUUID(w, r, "id")
 	if !ok {
@@ -55,7 +55,11 @@ func (h *Handler) Playback(w http.ResponseWriter, r *http.Request) {
 	if writeStoreError(w, err, "media.not_found") {
 		return
 	}
-	d := stream.Decide(*mf, stream.ProfileFor(r.URL.Query().Get("profile")), intQuery(r, "audio"))
+	profile := stream.ProfileFor(r.URL.Query().Get("profile"))
+	if s := r.URL.Query().Get("surround"); s == "1" || strings.EqualFold(s, "true") {
+		profile = stream.WithSurround(profile)
+	}
+	d := stream.Decide(*mf, profile, intQuery(r, "audio"))
 
 	// Klient může režim zvednout (přímé přehrání selhalo → remux), nikdy snížit
 	// pod to, co soubor potřebuje.

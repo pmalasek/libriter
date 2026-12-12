@@ -88,13 +88,15 @@ export type SubtitleSize = 'small' | 'medium' | 'large'
 export interface Prefs {
   subtitles: SubtitleMode
   subtitleSize: SubtitleSize
+  /** Android TV: propouštět AC3/E-AC3 (5.1) bez převodu na stereo na serveru. */
+  surround: boolean
   /** Zvolené řazení podle ID knihovny. */
   librarySort: Record<string, Sort>
   /** Směr řazení podle ID knihovny; chybí = přirozený směr klíče (SORT_DIR). */
   librarySortDir: Record<string, SortDir>
 }
 
-export const defaultPrefs: Prefs = { subtitles: 'off', subtitleSize: 'medium', librarySort: {}, librarySortDir: {} }
+export const defaultPrefs: Prefs = { subtitles: 'off', subtitleSize: 'medium', surround: false, librarySort: {}, librarySortDir: {} }
 
 export async function loadPrefs(): Promise<Prefs> {
   try {
@@ -103,7 +105,13 @@ export async function loadPrefs(): Promise<Prefs> {
     for (const [id, sort] of Object.entries(stored.librarySort ?? {})) if (isSort(sort)) librarySort[id] = sort
     const librarySortDir: Record<string, SortDir> = {}
     for (const [id, dir] of Object.entries(stored.librarySortDir ?? {})) if (isSortDir(dir)) librarySortDir[id] = dir
-    return { ...defaultPrefs, ...stored, librarySort, librarySortDir }
+    return {
+      ...defaultPrefs,
+      ...stored,
+      surround: typeof stored.surround === 'boolean' ? stored.surround : defaultPrefs.surround,
+      librarySort,
+      librarySortDir,
+    }
   } catch {
     return defaultPrefs
   }

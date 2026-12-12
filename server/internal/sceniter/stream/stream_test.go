@@ -23,6 +23,7 @@ func media(container, video string, audio ...string) model.MediaFile {
 func TestDecide(t *testing.T) {
 	web, safari := ProfileFor("web"), ProfileFor("safari")
 	tvos, androidtv := ProfileFor("tvos"), ProfileFor("androidtv")
+	androidtvSurround := WithSurround(androidtv)
 	one := 2
 	cases := []struct {
 		name string
@@ -42,6 +43,10 @@ func TestDecide(t *testing.T) {
 		{"mp4 hevc eac3 tvos", media("mp4", "hevc", "eac3"), tvos, nil, ModeDirect},
 		{"mkv hevc aac androidtv", media("matroska", "hevc", "aac"), androidtv, nil, ModeDirect},
 		{"mkv h264 ac3 androidtv", media("matroska", "h264", "ac3"), androidtv, nil, ModeTranscodeAudio},
+		{"mkv h264 ac3 androidtv surround", media("matroska", "h264", "ac3"), androidtvSurround, nil, ModeDirect},
+		{"mkv hevc eac3 androidtv surround", media("matroska", "hevc", "eac3"), androidtvSurround, nil, ModeDirect},
+		{"mkv h264 ac3 2nd track androidtv surround", media("matroska", "h264", "aac", "ac3"), androidtvSurround, &one, ModeRemux},
+		{"mkv h264 dts androidtv surround", media("matroska", "h264", "dts"), androidtvSurround, nil, ModeTranscodeAudio},
 		{"mkv av1 androidtv", media("matroska", "av1", "opus"), androidtv, nil, ModeTranscode},
 		{"mp4, druhá stopa", media("mp4", "h264", "aac", "aac"), web, &one, ModeRemux},
 		{"neprozkoumané mp4", model.MediaFile{FilePath: "a.mp4"}, web, nil, ModeDirect},
@@ -51,6 +56,10 @@ func TestDecide(t *testing.T) {
 		if got := Decide(c.mf, c.p, c.aud); got.Mode != c.want {
 			t.Errorf("%s: %s (%v), chci %s", c.name, got.Mode, got.Reasons, c.want)
 		}
+	}
+	// WithSurround nesmí změnit původní profil v mapě Profiles.
+	if got := Decide(media("matroska", "h264", "ac3"), ProfileFor("androidtv"), nil); got.Mode != ModeTranscodeAudio {
+		t.Errorf("androidtv po WithSurround: %s, chci %s", got.Mode, ModeTranscodeAudio)
 	}
 
 	tenBit := media("mp4", "h264", "aac")

@@ -72,6 +72,20 @@ func ProfileFor(name string) Profile {
 	return Profiles["web"]
 }
 
+// WithSurround doplní profilu Dolby kodeky (AC3, E-AC3) pro klienty, u kterých
+// uživatel zapnul přenos prostorového zvuku (např. Android TV připojená k TV
+// či receiveru s podporou Dolby).
+func WithSurround(p Profile) Profile {
+	audio := slices.Clone(p.Audio)
+	for _, c := range []string{"ac3", "eac3"} {
+		if !slices.Contains(audio, c) {
+			audio = append(audio, c)
+		}
+	}
+	p.Audio = audio
+	return p
+}
+
 // textSubtitleCodecs jsou vložené titulky, které jde převést do WebVTT.
 // Obrázkové (hdmv_pgs_subtitle, dvd_subtitle) by se musely vypálit do obrazu.
 var textSubtitleCodecs = []string{"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"}

@@ -155,7 +155,7 @@ export default function PlayerScreen() {
   const [audio, setAudio] = useState<number | undefined>()
   const [mode, setMode] = useState<PlaybackMode | undefined>()
   const [attempt, setAttempt] = useState(0)
-  const playback = useQuery(playbackQueryOptions(mediaId, { audio, mode, attempt }))
+  const playback = useQuery(playbackQueryOptions(mediaId, { audio, mode, attempt, surround: prefs.surround }))
   const pb = playback.data
   const pbRef = useRef(pb)
   pbRef.current = pb

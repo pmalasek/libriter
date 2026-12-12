@@ -18,6 +18,7 @@ import {
   type ShowSummary,
   type TitleKind,
 } from 'sceniter-shared'
+import { usePrefs } from '@/lib/prefs'
 import { playbackQueryOptions } from '@/player/playbackQuery'
 import { readHomeCache, writeHomeCache } from './homeCache'
 
@@ -160,6 +161,7 @@ export function useDebouncedPrefetch(ms = 400) {
  */
 export function usePrefetchPlayback(ms = 300) {
   const qc = useQueryClient()
+  const { prefs } = usePrefs()
   const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
   useEffect(() => () => clearTimeout(timer.current), [])
   return useCallback(
@@ -167,9 +169,12 @@ export function usePrefetchPlayback(ms = 300) {
       clearTimeout(timer.current)
       if (!mediaId) return
       // Starší než 30 s se raději zeptá znovu (mezitím mohl začít převod jinde).
-      timer.current = setTimeout(() => void qc.prefetchQuery({ ...playbackQueryOptions(mediaId), staleTime: 30_000 }), ms)
+      timer.current = setTimeout(
+        () => void qc.prefetchQuery({ ...playbackQueryOptions(mediaId, { surround: prefs.surround }), staleTime: 30_000 }),
+        ms,
+      )
     },
-    [ms, qc],
+    [ms, prefs.surround, qc],
   )
 }
 

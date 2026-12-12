@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { ScrollView, StyleSheet, View } from 'react-native'
+import { Platform, ScrollView, StyleSheet, View } from 'react-native'
 import Constants from 'expo-constants'
 import { reloadAppAsync } from 'expo'
 import { COLOR_SCHEMES, UI_LANGUAGES, UI_LANGUAGE_NAMES, colorSchemeLabel, type ColorScheme } from 'sceniter-shared'
@@ -87,6 +87,23 @@ function SettingsTV() {
         </View>
       </Section>
 
+      {/* Apple TV (AVPlayer) umí AC3/E-AC3 vždy; na Android TV záleží na
+          podpoře TV či receiveru, proto je průchod 5.1 volitelný (výchozí vypnuto). */}
+      {Platform.OS === 'android' ? (
+        <Section title={t('video.tv.settings.audio')}>
+          <T dim style={styles.label}>
+            {t('video.tv.settings.surround')}
+          </T>
+          <View style={styles.options}>
+            <Button label={t('video.tv.settings.surroundOff')} selected={!prefs.surround} onPress={() => update({ surround: false })} />
+            <Button label={t('video.tv.settings.surroundOn')} selected={prefs.surround} onPress={() => update({ surround: true })} />
+          </View>
+          <T variant="small" dim style={styles.hint}>
+            {t('video.tv.settings.surroundHint')}
+          </T>
+        </Section>
+      ) : null}
+
       {/* Jazyk se mění hned – texty se překreslí bez nového načtení. Názvy
           jazyků v nich samotných, ať je najde i ten, kdo omylem zvolil cizí. */}
       <Section title={t('video.tv.settings.language')}>
@@ -152,6 +169,7 @@ const styles = StyleSheet.create({
   root: { paddingHorizontal: safe.x, paddingTop: safe.y, paddingBottom: px(120), maxWidth: px(1500) },
   section: { marginBottom: px(64) },
   label: { marginBottom: px(16) },
+  hint: { marginTop: px(16), maxWidth: px(1100) },
   options: { flexDirection: 'row', flexWrap: 'wrap', gap: px(16) },
   card: { padding: px(32), borderRadius: radius.card, backgroundColor: colors.surface, alignSelf: 'flex-start', minWidth: px(800) },
 })
