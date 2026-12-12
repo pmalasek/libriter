@@ -15,6 +15,7 @@ import (
 	"mediater/internal/core/product"
 	"mediater/internal/sceniter/handler"
 	"mediater/internal/sceniter/migrations"
+	"mediater/internal/sceniter/optimize"
 	"mediater/internal/sceniter/scanner"
 	"mediater/internal/sceniter/service"
 	"mediater/internal/sceniter/storage"
@@ -79,11 +80,18 @@ func (p *Product) Init(d product.Deps) error {
 		}
 		scn := scanner.New(cfg.VideoRoot, store)
 		scn.OnChange = matcher.Kick
+		// Fronta převodů vrátí přerušené výměny souborů dřív, než skener
+		// projde knihovnu – jinak by originál bral jako smazaný.
+		queue := optimize.NewRunner(cfg.Optimize, store, scn, hls)
+		queue.Recover(d.Ctx)
+		queue.Start(d.Ctx)
+		deps.Optimize = service.NewOptimization(store).WithQueue(queue, scn)
 		scn.Start(d.Ctx, time.Duration(cfg.RescanMinutes)*time.Minute)
 		deps.Scanner = scn
 		// Změna knihoven (nová složka, vypnutí, smazání) spustí průchod.
 		deps.Libs = service.NewLibraries(store, cfg.VideoRoot, d.Plugins, scn.RescanSoon)
-		slog.Info("sceniter", "video_root", cfg.VideoRoot, "zdroje_metadat", len(matcher.Providers()), "ffmpeg", hls.Available())
+		slog.Info("sceniter", "video_root", cfg.VideoRoot, "zdroje_metadat", len(matcher.Providers()), "ffmpeg", hls.Available(),
+			"fronta_prevodu", cfg.Optimize.Enabled)
 	} else {
 		slog.Info("sceniter vypnutý – VIDEO_ROOT není nastaven")
 	}

@@ -1,22 +1,47 @@
 package handler
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
 
 	coreservice "mediater/internal/core/service"
 	"mediater/internal/sceniter/optimize"
+	"mediater/internal/sceniter/scanner"
 	"mediater/internal/sceniter/service"
 )
 
 // Audit zásahů optimalizace.
 const (
 	AuditOptimizeProfile = "sceniter.optimize_profile"
+	AuditOptimizeEnqueue = "sceniter.optimize_enqueue"
+	AuditOptimizeJob     = "sceniter.optimize_job"
+	auditTargetJob       = "sceniter_optimize_job"
 )
+
+// writeOptimizeError odpoví na chybu fronty převodů; false = žádná chyba.
+func writeOptimizeError(w http.ResponseWriter, err error) bool {
+	switch {
+	case err == nil:
+		return false
+	case errors.Is(err, service.ErrQueueUnavailable):
+		writeError(w, http.StatusServiceUnavailable, "optimize.unavailable", err.Error())
+	case errors.Is(err, service.ErrJobState):
+		writeError(w, http.StatusConflict, "optimize.state", err.Error())
+	case errors.Is(err, scanner.ErrSourceChanged), errors.Is(err, scanner.ErrTargetExists),
+		errors.Is(err, scanner.ErrNotWritable), errors.Is(err, scanner.ErrUnclear):
+		writeError(w, http.StatusConflict, "optimize.files", err.Error())
+	default:
+		return writeStoreError(w, err, "optimize.not_found")
+	}
+	return true
+}
 
 // optimizeQuery přečte filtry seznamu Optimalizace z URL.
 func optimizeQuery(v url.Values) (service.OptimizeQuery, error) {
@@ -107,4 +132,80 @@ func (h *Handler) SaveOptimizationProfile(w http.ResponseWriter, r *http.Request
 		TargetType: auditTargetLib, TargetID: target, Details: req})
 	slog.Info("sceniter: profil optimalizace", "kind", req.Kind, "target", target, "smazán", req.Profile == nil)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// GET /sceniter/admin/optimization/jobs?state=queued,running  (admin)
+//
+// Fronta převodů: úlohy, stav fronty (okno, důvod čekání) a počty podle stavu.
+func (h *Handler) OptimizationJobs(w http.ResponseWriter, r *http.Request) {
+	var states []string
+	if raw := r.URL.Query().Get("state"); raw != "" {
+		states = strings.Split(raw, ",")
+	}
+	res, err := h.Optimize.Jobs(r.Context(), states)
+	if writeOptimizeError(w, err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// POST /sceniter/admin/optimization/jobs?<filtry seznamu>  (admin)
+//
+// {media_ids: [...]} zařadí vybrané soubory, {all: true} všechny výsledky
+// filtru z URL (stejné parametry jako GET /admin/optimization). Plán a
+// profil se uloží platné teď; převod běží jen v nočním okně a se zapnutou
+// frontou (OPTIMIZE_ENABLED).
+func (h *Handler) EnqueueOptimization(w http.ResponseWriter, r *http.Request) {
+	q, err := optimizeQuery(r.URL.Query())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "validation.invalid", "neplatný filtr")
+		return
+	}
+	var req service.EnqueueRequest
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "request.invalid_body", "neplatný formát požadavku")
+		return
+	}
+	res, err := h.Optimize.Enqueue(r.Context(), q, req, userID(r))
+	if writeOptimizeError(w, err) {
+		return
+	}
+	details := map[string]any{"queued": res.Queued, "skipped": res.Skipped, "all": req.All, "media_ids": len(req.MediaIDs)}
+	if req.All {
+		details["filter"] = r.URL.RawQuery
+	}
+	h.Audit.Record(r.Context(), userID(r), coreservice.AuditEvent{Action: AuditOptimizeEnqueue,
+		TargetType: auditTargetJob, TargetID: "queue", Details: details})
+	slog.Info("sceniter: soubory zařazeny k převodu", "počet", res.Queued, "přeskočeno", res.Skipped)
+	writeJSON(w, http.StatusOK, res)
+}
+
+// POST /sceniter/admin/optimization/jobs/{id}/{action}  (admin)
+//
+// action: pause | resume | cancel | retry | restore (originál zpět na
+// místo) | delete_original (smazat originál z .originals – nevratné).
+func (h *Handler) OptimizationJobAction(w http.ResponseWriter, r *http.Request) {
+	id, ok := parseUUID(w, r, "id")
+	if !ok {
+		return
+	}
+	action := chi.URLParam(r, "action")
+	if writeOptimizeError(w, h.Optimize.JobAction(r.Context(), id, action)) {
+		return
+	}
+	h.Audit.Record(r.Context(), userID(r), coreservice.AuditEvent{Action: AuditOptimizeJob,
+		TargetType: auditTargetJob, TargetID: id.String(), Details: map[string]string{"action": action}})
+	slog.Info("sceniter: úloha převodu", "job", id, "akce", action)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+// GET /sceniter/admin/optimization/originals  (admin)
+//
+// Originály nahrazené převodem (v .originals) a volné místo na discích knihoven.
+func (h *Handler) OptimizationOriginals(w http.ResponseWriter, r *http.Request) {
+	res, err := h.Optimize.Originals(r.Context())
+	if writeOptimizeError(w, err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
 }

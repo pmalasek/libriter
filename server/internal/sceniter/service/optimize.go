@@ -22,6 +22,9 @@ const OptimizeUsageDays = 90
 // Optimization je analýza knihovny pro stránku Optimalizace.
 type Optimization struct {
 	store *storage.Store
+	// queue a files jsou nil, když videoknihovna není nastavená (jen analýza).
+	queue *optimize.Runner
+	files optimize.Files
 }
 
 func NewOptimization(store *storage.Store) *Optimization { return &Optimization{store: store} }
@@ -181,6 +184,15 @@ type OptimizeItem struct {
 	Usage       OptimizeUsage    `json:"usage"`
 	// Version je verze zdroje (velikost a čas změny) – úloha převodu ji ověří.
 	Version string `json:"version"`
+	// Job je rozpracovaná úloha převodu souboru.
+	Job *JobBrief `json:"job,omitempty"`
+}
+
+// JobBrief je stav rozpracované úlohy u souboru v seznamu.
+type JobBrief struct {
+	ID       uuid.UUID `json:"id"`
+	State    string    `json:"state"`
+	Progress float64   `json:"progress"`
 }
 
 // OptimizeQuery jsou filtry seznamu. Prázdná hodnota = bez omezení.
@@ -427,6 +439,10 @@ func (o *Optimization) List(ctx context.Context, q OptimizeQuery) (*OptimizeList
 		}
 	}
 	items := q.Filter(all)
+	jobs, err := o.store.ActiveOptimizeJobs(ctx)
+	if err != nil {
+		return nil, err
+	}
 	perPage := q.PerPage
 	if perPage <= 0 {
 		perPage = 50
@@ -435,6 +451,11 @@ func (o *Optimization) List(ctx context.Context, q OptimizeQuery) (*OptimizeList
 	page := max(q.Page, 1)
 	from := min((page-1)*perPage, len(items))
 	to := min(from+perPage, len(items))
+	for i := from; i < to; i++ {
+		if j, ok := jobs[items[i].MediaID]; ok {
+			items[i].Job = &JobBrief{ID: j.ID, State: j.State, Progress: j.Progress}
+		}
+	}
 	return &OptimizeList{Items: items[from:to], Total: len(items), Page: page, PerPage: perPage, Counts: counts,
 		UsageDays: OptimizeUsageDays, Clients: optimize.ClientKeys(), Incomplete: incomplete}, nil
 }

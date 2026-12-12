@@ -285,11 +285,14 @@ func (s *Scanner) run(ctx context.Context) {
 		if seen[p] || !walked[top] {
 			continue
 		}
-		if err := s.store.DeleteMedia(ctx, id); err != nil {
+		gone, err := s.removeMissing(ctx, p, id)
+		if err != nil {
 			s.fail(err)
 			continue
 		}
-		removed++
+		if gone {
+			removed++
+		}
 	}
 	s.statusMu.Lock()
 	s.status.Removed = removed
@@ -301,6 +304,22 @@ func (s *Scanner) run(ctx context.Context) {
 // retitleUnmatched znovu rozebere názvy souborů nespárovaných filmů. Známé
 // soubory se při průchodu nezakládají znovu, takže by lepší pravidla rozboru
 // (a s nimi úspěšnější párování) dostaly jen nově přidané filmy.
+// removeMissing smaže řádek souboru, který průchod nenašel – pod zámkem a jen
+// když na disku pořád chybí a řádek má stále tutéž cestu (mezitím ho mohla
+// přepsat výměna souboru za převedený).
+func (s *Scanner) removeMissing(ctx context.Context, rel string, id uuid.UUID) (bool, error) {
+	s.ingest.Lock()
+	defer s.ingest.Unlock()
+	if _, err := os.Lstat(s.abs(rel)); err == nil {
+		return false, nil
+	}
+	rec, err := s.store.MediaByPath(ctx, rel)
+	if err != nil || rec.ID != id {
+		return false, nil
+	}
+	return true, s.store.DeleteMedia(ctx, id)
+}
+
 func (s *Scanner) retitleUnmatched(ctx context.Context) {
 	movies, err := s.store.UnmatchedMovieKeys(ctx)
 	if err != nil {
@@ -392,6 +411,13 @@ func (s *Scanner) processIn(ctx context.Context, lib *model.Library, abs string)
 
 	s.ingest.Lock()
 	defer s.ingest.Unlock()
+	// Mezitím mohla soubor přesunout nebo nahradit výměna (ReplaceFile) –
+	// pak by se pod starou cestou založil řádek bez souboru, nebo zapsaly
+	// údaje staré verze. Nový stav zpracuje událost sledování či další průchod.
+	if fi, err := os.Stat(abs); err != nil || fi.Size() != in.SizeBytes ||
+		!fi.ModTime().UTC().Truncate(time.Second).Equal(in.ModTime) {
+		return false, nil
+	}
 
 	// Nový soubor se zařadí podle cesty. Známý soubor zůstává u svého filmu
 	// nebo dílu; jen díl, jehož číslo je v názvu souboru, se opraví, když
@@ -881,11 +907,7 @@ func (s *Scanner) handle(ctx context.Context, w *fsnotify.Watcher, ev fsnotify.E
 	}
 	switch {
 	case (ev.Has(fsnotify.Remove) || ev.Has(fsnotify.Rename)) && IsVideo(ev.Name):
-		if rec, err := s.store.MediaByPath(ctx, s.rel(ev.Name)); err == nil {
-			if err := s.store.DeleteMedia(ctx, rec.ID); err != nil {
-				s.log.Warn("odebrání videa", "path", s.rel(ev.Name), "err", err)
-			}
-		}
+		s.forget(ctx, ev.Name)
 	case (ev.Has(fsnotify.Create) || ev.Has(fsnotify.Write)) && IsVideo(ev.Name):
 		if s.markPending(ev.Name) {
 			go s.waitAndProcess(ctx, ev.Name)
@@ -893,6 +915,28 @@ func (s *Scanner) handle(ctx context.Context, w *fsnotify.Watcher, ev fsnotify.E
 	case (ev.Has(fsnotify.Create) || ev.Has(fsnotify.Write) || ev.Has(fsnotify.Remove)) &&
 		SubtitleExts[strings.ToLower(filepath.Ext(name))] != "":
 		s.refreshSubtitles(ctx, ev.Name)
+	}
+}
+
+// forget odebere z knihovny soubor, který zmizel z disku. Pod zámkem a po
+// nové kontrole disku: výměna souboru (ReplaceFile) mezitím mohla soubor
+// nahradit, nebo řádek přepsat na novou cestu – ten se mazat nesmí.
+func (s *Scanner) forget(ctx context.Context, abs string) {
+	s.ingest.Lock()
+	defer s.ingest.Unlock()
+	if _, err := os.Lstat(abs); err == nil {
+		// Soubor na místě je (nahrazený): zpracuje se jako změněný.
+		if s.markPending(abs) {
+			go s.waitAndProcess(ctx, abs)
+		}
+		return
+	}
+	rec, err := s.store.MediaByPath(ctx, s.rel(abs))
+	if err != nil {
+		return
+	}
+	if err := s.store.DeleteMedia(ctx, rec.ID); err != nil {
+		s.log.Warn("odebrání videa", "path", s.rel(abs), "err", err)
 	}
 }
 

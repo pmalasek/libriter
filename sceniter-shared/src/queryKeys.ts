@@ -38,6 +38,8 @@ export const queryKeys = {
   adminOptimization: ['sceniter', 'admin', 'optimization'] as const,
   adminOptimizationList: (filters: object, page: number) => ['sceniter', 'admin', 'optimization', 'list', filters, page] as const,
   adminOptimizationProfiles: ['sceniter', 'admin', 'optimization', 'profiles'] as const,
+  adminOptimizationJobs: ['sceniter', 'admin', 'optimization', 'jobs'] as const,
+  adminOptimizationOriginals: ['sceniter', 'admin', 'optimization', 'originals'] as const,
   libraries: ['sceniter', 'libraries'] as const,
   adminLibraries: ['sceniter', 'admin', 'libraries'] as const,
   libraryCandidates: ['sceniter', 'admin', 'libraries', 'candidates'] as const,

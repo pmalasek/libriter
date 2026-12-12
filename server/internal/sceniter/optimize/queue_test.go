@@ -1,0 +1,269 @@
+package optimize_test
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"mediater/internal/core/config"
+	"mediater/internal/core/db"
+	"mediater/internal/sceniter/migrations"
+	"mediater/internal/sceniter/model"
+	"mediater/internal/sceniter/optimize"
+	"mediater/internal/sceniter/scanner"
+	"mediater/internal/sceniter/service"
+	"mediater/internal/sceniter/storage"
+)
+
+func ffmpegOrSkip(t *testing.T) string {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("převod skutečným ffmpeg (-short)")
+	}
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg není")
+	}
+	if _, err := exec.LookPath("ffprobe"); err != nil {
+		t.Skip("ffprobe není")
+	}
+	return ffmpeg
+}
+
+func run(t *testing.T, name string, args ...string) string {
+	t.Helper()
+	out, err := exec.Command(name, args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("%s %v: %v\n%s", name, args, err, out)
+	}
+	return string(out)
+}
+
+// Celá cesta souboru frontou se skutečným ffmpeg: Full HD video s DTS 5.1,
+// vloženými SRT a ASS a externími titulky v cp1250 → MP4 720p s AAC stereo
+// a AC3 5.1, titulky mov_text se správnou češtinou, ASS vedle videa; řádek
+// v knihovně zůstane stejný. Pak obnova originálu.
+func TestQueueConvertsAndSwapsFile(t *testing.T) {
+	ffmpeg := ffmpegOrSkip(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	root := t.TempDir()
+	dir := filepath.Join(root, "Filmy", "Film (2020)")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	tmp := t.TempDir()
+	srt := filepath.Join(tmp, "en.srt")
+	ass := filepath.Join(tmp, "en.ass")
+	os.WriteFile(srt, []byte("1\n00:00:00,500 --> 00:00:02,000\nHello there\n"), 0o644)
+	os.WriteFile(ass, []byte("[Script Info]\nScriptType: v4.00+\n\n[V4+ Styles]\nFormat: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding\nStyle: Default,Arial,20,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,1,0,2,10,10,10,1\n\n[Events]\nFormat: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text\nDialogue: 0,0:00:01.00,0:00:02.00,Default,,0,0,0,,{\\an8}SIGN\n"), 0o644)
+	src := filepath.Join(dir, "Film.mkv")
+	run(t, ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+		"-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=25", "-f", "lavfi", "-i", "sine=f=440:sample_rate=48000",
+		"-i", srt, "-i", ass, "-t", "4", "-map", "0:v", "-map", "1:a", "-map", "2", "-map", "3",
+		"-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p",
+		"-af", "pan=5.1|FL=c0|FR=c0|FC=c0|LFE=c0|BL=c0|BR=c0", "-c:a", "dca", "-strict", "-2",
+		"-c:s:0", "srt", "-c:s:1", "ass", "-metadata:s:a:0", "language=cze",
+		"-metadata:s:s:0", "language=eng", "-metadata:s:s:1", "language=eng", src)
+	// Externí titulky v cp1250: „Příliš žluťoučký kůň“.
+	os.WriteFile(filepath.Join(dir, "Film.cs.srt"),
+		[]byte("1\r\n00:00:01,000 --> 00:00:03,000\r\nP\xf8\xedli\x9a \x9elu\x9dou\xe8k\xfd k\xf9\xf2\r\n"), 0o644)
+
+	conn, err := db.Open(ctx, config.DBConfig{Path: filepath.Join(t.TempDir(), "test.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := db.MigrateModule(ctx, conn, "sceniter", migrations.FS); err != nil {
+		t.Fatal(err)
+	}
+	store := storage.New(conn)
+	if _, err := store.CreateLibrary(ctx, storage.LibraryInput{Dir: "Filmy", Name: "Filmy", Kind: model.KindMovie,
+		Language: "cs", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	scn := scanner.New(root, store)
+	queue := optimize.NewRunner(optimize.QueueConfig{Enabled: true}, store, scn, nil)
+	queue.Recover(ctx)
+	scn.Start(ctx, 0)
+
+	var mediaID uuid.UUID
+	waitFor(t, 15*time.Second, "založení souboru", func() bool {
+		rec, err := store.MediaByPath(ctx, "Filmy/Film (2020)/Film.mkv")
+		if err != nil {
+			return false
+		}
+		mf, err := store.GetMedia(ctx, rec.ID)
+		if err != nil || mf.VideoCodec == nil || len(mf.Subtitles) != 1 {
+			return false
+		}
+		mediaID = rec.ID
+		return true
+	})
+
+	opt := service.NewOptimization(store).WithQueue(queue, scn)
+	fast := optimize.DefaultProfile(model.KindMovie)
+	fast.Preset = "ultrafast"
+	if err := opt.SaveProfile(ctx, model.KindMovie, nil, nil, &fast); err != nil {
+		t.Fatal(err)
+	}
+	res, err := opt.Enqueue(ctx, service.OptimizeQuery{}, service.EnqueueRequest{All: true}, uuid.New())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Queued != 1 {
+		t.Fatalf("zařazeno %d, přeskočeno %v", res.Queued, res.Skipped)
+	}
+	// Druhé zařazení téhož souboru se přeskočí.
+	if again, _ := opt.Enqueue(ctx, service.OptimizeQuery{}, service.EnqueueRequest{MediaIDs: []uuid.UUID{mediaID}}, uuid.New()); again.Queued != 0 {
+		t.Fatal("soubor s rozpracovanou úlohou se zařadil znovu")
+	}
+
+	queue.Start(ctx)
+	var job storage.OptimizeJob
+	waitFor(t, 120*time.Second, "převod a výměna", func() bool {
+		jobs, _ := store.ListOptimizeJobs(ctx, nil, 10)
+		if len(jobs) != 1 {
+			return false
+		}
+		job = jobs[0]
+		if job.State == storage.JobError {
+			t.Fatalf("úloha skončila chybou: %s", *job.Error)
+		}
+		return job.State == storage.JobDone
+	})
+
+	mf, err := store.GetMedia(ctx, mediaID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mf.FilePath != "Filmy/Film (2020)/Film.mp4" {
+		t.Fatalf("řádek souboru po výměně: %s", mf.FilePath)
+	}
+	if deref(mf.Container) != "mp4" || deref(mf.VideoCodec) != "h264" || *mf.Width != 1280 || *mf.Height != 720 {
+		t.Fatalf("výsledek: %s %s %v×%v", deref(mf.Container), deref(mf.VideoCodec), *mf.Width, *mf.Height)
+	}
+	var audio, subs []model.Stream
+	for _, s := range mf.Streams {
+		switch s.Kind {
+		case "audio":
+			audio = append(audio, s)
+		case "subtitle":
+			subs = append(subs, s)
+		}
+	}
+	if len(audio) != 2 || deref(audio[0].Codec) != "aac" || *audio[0].Channels != 2 || !audio[0].IsDefault ||
+		deref(audio[1].Codec) != "ac3" || *audio[1].Channels != 6 {
+		t.Fatalf("zvukové stopy: %+v", audio)
+	}
+	if len(subs) != 2 {
+		t.Fatalf("titulky v MP4: %+v", subs)
+	}
+	out := filepath.Join(dir, "Film.mp4")
+	text := run(t, ffmpeg, "-hide_banner", "-loglevel", "error", "-i", out, "-map", "0:s:1", "-f", "srt", "-")
+	if !strings.Contains(text, "Příliš žluťoučký kůň") {
+		t.Fatalf("česká diakritika v titulcích: %q", text)
+	}
+	for _, rel := range []string{"Film (2020)/Film.en.ass", ".originals/Film (2020)/Film.mkv", ".originals/Film (2020)/Film.cs.srt"} {
+		if _, err := os.Stat(filepath.Join(root, "Filmy", rel)); err != nil {
+			t.Errorf("chybí %s", rel)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "Filmy", scanner.WorkDir, job.ID.String())); !os.IsNotExist(err) {
+		t.Error("pracovní složka zůstala")
+	}
+
+	originals, err := opt.Originals(ctx)
+	if err != nil || len(originals.Items) != 1 || originals.Items[0].Size == 0 {
+		t.Fatalf("originály: %+v %v", originals, err)
+	}
+
+	// Obnova originálu: stejný řádek, původní cesta i stopy.
+	if err := opt.JobAction(ctx, job.ID, "restore"); err != nil {
+		t.Fatal(err)
+	}
+	mf, err = store.GetMedia(ctx, mediaID)
+	if err != nil || mf.FilePath != "Filmy/Film (2020)/Film.mkv" || deref(mf.Container) != "matroska" {
+		t.Fatalf("po obnově: %+v %v", mf, err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "Film.cs.srt")); err != nil {
+		t.Error("externí titulky se nevrátily")
+	}
+	if j, _ := store.GetOptimizeJob(ctx, job.ID); j.State != storage.JobRestored {
+		t.Fatalf("stav po obnově: %s", j.State)
+	}
+	// Události sledování změn (zmizelé MP4, vrácené MKV) řádek nesmažou.
+	time.Sleep(1500 * time.Millisecond)
+	paths, _ := store.ListMediaPaths(ctx)
+	if len(paths) != 1 || paths["Filmy/Film (2020)/Film.mkv"] != mediaID {
+		t.Fatalf("knihovna po obnově: %v", paths)
+	}
+}
+
+// Pád serveru uprostřed výměny: originál už je v .originals, výsledek ještě
+// v pracovní složce. Recover ho vrátí a úloha čeká na novou výměnu.
+func TestRecoverRollsBackInterruptedSwap(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	conn, err := db.Open(ctx, config.DBConfig{Path: filepath.Join(t.TempDir(), "test.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := db.MigrateModule(ctx, conn, "sceniter", migrations.FS); err != nil {
+		t.Fatal(err)
+	}
+	store := storage.New(conn)
+	src, backup := "Filmy/Film.mkv", "Filmy/.originals/Film.mkv"
+	work := scanner.WorkPath(src, uuid.New())
+	for _, rel := range []string{backup, work + "/out.mp4"} {
+		p := filepath.Join(root, filepath.FromSlash(rel))
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		os.WriteFile(p, []byte(rel), 0o644)
+	}
+	job := &storage.OptimizeJob{Kind: "movie", Title: "Film", SourcePath: src, SourceSize: 1,
+		Profile: []byte(`{}`), Plan: []byte(`{}`)}
+	if err := store.InsertOptimizeJob(ctx, job); err != nil {
+		t.Fatal(err)
+	}
+	moves := []storage.FileMove{{From: src, To: backup, Kind: "original"},
+		{From: work + "/out.mp4", To: "Filmy/Film.mp4", Kind: "output"}}
+	store.UpdateOptimizeJob(ctx, job.ID, nil, storage.JobSwapping, storage.JobUpdate{Moves: &moves})
+
+	optimize.NewRunner(optimize.QueueConfig{}, store, scanner.New(root, store), nil).Recover(ctx)
+
+	if _, err := os.Stat(filepath.Join(root, src)); err != nil {
+		t.Fatal("originál se nevrátil na místo")
+	}
+	if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(work), "out.mp4")); err != nil {
+		t.Fatal("výsledek převodu zmizel")
+	}
+	if j, _ := store.GetOptimizeJob(ctx, job.ID); j.State != storage.JobReady || len(j.Moves) != 0 {
+		t.Fatalf("úloha po obnově: %s %v", j.State, j.Moves)
+	}
+}
+
+func waitFor(t *testing.T, timeout time.Duration, what string, ok func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for !ok() {
+		if time.Now().After(deadline) {
+			t.Fatalf("nedočkal jsem se: %s", what)
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
+
+func deref(s *string) string {
+	if s == nil {
+		return ""
+	}
+	return *s
+}

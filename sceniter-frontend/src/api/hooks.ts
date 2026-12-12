@@ -30,6 +30,10 @@ import {
   type OptimizeFilters,
   type OptimizeList,
   type OptimizeProfile,
+  type OptimizeEnqueueResult,
+  type OptimizeJobAction,
+  type OptimizeJobs,
+  type OptimizeOriginals,
   type OptimizeProfiles,
   type PlaybackMode,
   type PlaybackStats,
@@ -457,6 +461,55 @@ export function useSaveOptimizationProfile() {
     mutationFn: (body: { kind: 'movie' | 'episode'; library_id?: string; show_id?: string; profile: OptimizeProfile | null }) =>
       apiFetch<void>(`${BASE}/admin/optimization/profiles`, { method: 'PUT', json: body }),
     onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.adminOptimization }),
+  })
+}
+
+/** Fronta převodů; obnovuje se, dokud něco běží. */
+export function useOptimizationJobs() {
+  return useQuery({
+    queryKey: queryKeys.adminOptimizationJobs,
+    queryFn: async () => {
+      const res = await apiFetch<OptimizeJobs>(`${BASE}/admin/optimization/jobs`)
+      return { ...res, jobs: list(res.jobs), status: { ...res.status, waiting_play: list(res.status.waiting_play) } }
+    },
+    refetchInterval: (q) => {
+      const c = q.state.data?.counts
+      return c && (c.running || c.verifying || c.swapping || c.ready || c.queued) ? 5_000 : 30_000
+    },
+  })
+}
+
+/** Zařadí vybrané soubory (media_ids), nebo všechny výsledky filtru (all). */
+export function useEnqueueOptimization() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (p: { filters: OptimizeFilters; media_ids?: string[]; all?: boolean }) =>
+      apiFetch<OptimizeEnqueueResult>(`${BASE}/admin/optimization/jobs?${optimizeParams(p.filters)}`, {
+        method: 'POST',
+        json: { media_ids: p.media_ids ?? [], all: Boolean(p.all) },
+      }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.adminOptimization }),
+  })
+}
+
+/** Akce nad úlohou (pozastavit, zrušit, opakovat, obnovit originál, smazat originál). */
+export function useOptimizationJobAction() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (p: { id: string; action: OptimizeJobAction }) =>
+      apiFetch<void>(`${BASE}/admin/optimization/jobs/${p.id}/${p.action}`, { method: 'POST' }),
+    onSettled: () => qc.invalidateQueries({ queryKey: queryKeys.adminOptimization }),
+  })
+}
+
+/** Originály nahrazené převodem a volné místo na discích knihoven. */
+export function useOptimizationOriginals() {
+  return useQuery({
+    queryKey: queryKeys.adminOptimizationOriginals,
+    queryFn: async () => {
+      const res = await apiFetch<OptimizeOriginals>(`${BASE}/admin/optimization/originals`)
+      return { ...res, items: list(res.items), disks: list(res.disks) }
+    },
   })
 }
 

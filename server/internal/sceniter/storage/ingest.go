@@ -380,9 +380,17 @@ func (s *Store) SaveMedia(ctx context.Context, in SaveMediaInput) (uuid.UUID, er
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("save media: %w", err)
 	}
+	if err := saveMediaDetails(ctx, tx, id, in); err != nil {
+		return uuid.Nil, err
+	}
+	return id, tx.Commit()
+}
 
+// saveMediaDetails zapíše údaje ffprobe, stopy, vložený název a externí
+// titulky souboru id (v transakci SaveMedia nebo SwapMedia).
+func saveMediaDetails(ctx context.Context, tx *sql.Tx, id uuid.UUID, in SaveMediaInput) error {
 	if p := in.Probe; p != nil {
-		_, err = tx.ExecContext(ctx, `
+		_, err := tx.ExecContext(ctx, `
 			UPDATE sc_media_files SET
 			  container = ?2, duration_sec = ?3, bitrate = ?4, video_codec = ?5, video_profile = ?6,
 			  width = ?7, height = ?8, pix_fmt = ?9, probed_at = CURRENT_TIMESTAMP, probe_error = ?10,
@@ -394,10 +402,10 @@ func (s *Store) SaveMedia(ctx context.Context, in SaveMediaInput) (uuid.UUID, er
 			CurrentProbeVersion, nullStr(p.SampleAspect), nullStr(p.ColorTransfer), nullInt(p.Rotation), nullStr(p.FrameRate),
 			nullStr(p.FieldOrder))
 		if err != nil {
-			return uuid.Nil, fmt.Errorf("save probe: %w", err)
+			return fmt.Errorf("save probe: %w", err)
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM sc_streams WHERE media_file_id = ?1`, id); err != nil {
-			return uuid.Nil, err
+			return err
 		}
 		for _, st := range p.Streams {
 			_, err := tx.ExecContext(ctx, `
@@ -407,7 +415,7 @@ func (s *Store) SaveMedia(ctx context.Context, in SaveMediaInput) (uuid.UUID, er
 				id, st.Index, st.Kind, st.Codec, st.Language, st.Title, st.Channels, st.IsDefault, st.IsForced,
 				st.Profile, st.ChannelLayout, st.IsComment, st.IsVisualImpaired)
 			if err != nil {
-				return uuid.Nil, fmt.Errorf("save stream: %w", err)
+				return fmt.Errorf("save stream: %w", err)
 			}
 		}
 	}
@@ -418,14 +426,11 @@ func (s *Store) SaveMedia(ctx context.Context, in SaveMediaInput) (uuid.UUID, er
 	}
 	if title != nil {
 		if _, err := tx.ExecContext(ctx, `UPDATE sc_media_files SET embedded_title = ?2 WHERE id = ?1`, id, *title); err != nil {
-			return uuid.Nil, fmt.Errorf("save embedded title: %w", err)
+			return fmt.Errorf("save embedded title: %w", err)
 		}
 	}
 
-	if err := replaceSubtitles(ctx, tx, id, in.Subtitles); err != nil {
-		return uuid.Nil, err
-	}
-	return id, tx.Commit()
+	return replaceSubtitles(ctx, tx, id, in.Subtitles)
 }
 
 // replaceSubtitles srovná externí titulky souboru se stavem na disku a

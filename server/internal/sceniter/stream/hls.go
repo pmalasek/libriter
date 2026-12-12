@@ -407,6 +407,45 @@ func (m *Manager) Stop(id string) bool {
 	return ok
 }
 
+// MediaSessions vrátí počet převodů souboru (kohokoli) – soubor se přehrává.
+func (m *Manager) MediaSessions(mediaID uuid.UUID) int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, s := range m.sessions {
+		if s.MediaID == mediaID {
+			n++
+		}
+	}
+	return n
+}
+
+// StopMedia ukončí převody souboru (po výměně souboru za jiný).
+func (m *Manager) StopMedia(mediaID uuid.UUID) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, s := range m.sessions {
+		if s.MediaID == mediaID {
+			m.removeLocked(s)
+		}
+	}
+}
+
+// LiveTranscodes vrátí počet běžících plných převodů obrazu (vytěžují CPU).
+func (m *Manager) LiveTranscodes() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	n := 0
+	for _, s := range m.sessions {
+		s.mu.Lock()
+		if s.Mode == ModeTranscode && s.running() {
+			n++
+		}
+		s.mu.Unlock()
+	}
+	return n
+}
+
 // List vrátí běžící převody pro administraci.
 func (m *Manager) List() []SessionInfo {
 	m.mu.Lock()

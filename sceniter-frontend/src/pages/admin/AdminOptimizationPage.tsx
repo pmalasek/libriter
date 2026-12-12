@@ -1,13 +1,16 @@
-import { ChevronLeftIcon, ChevronRightIcon, SparklesIcon } from 'lucide-react'
-import { useMemo } from 'react'
+import { ChevronLeftIcon, ChevronRightIcon, ListPlusIcon, Settings2Icon, SparklesIcon } from 'lucide-react'
+import { useMemo, useState } from 'react'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { Link, useSearchParams } from 'react-router'
+import { toast } from 'sonner'
 import {
   episodeCode,
   formatBytes,
   formatDuration,
   languageName,
   type OptimizeAction,
+  type OptimizeEnqueueResult,
   type OptimizeFilters,
   type OptimizeGoal,
   type OptimizeItem,
@@ -16,19 +19,33 @@ import {
 import { EmptyState } from 'core-web/src/components/EmptyState'
 import { ErrorState } from 'core-web/src/components/ErrorState'
 import { LoadingList } from 'core-web/src/components/LoadingList'
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from 'core-web/src/components/ui/alert-dialog'
 import { Badge } from 'core-web/src/components/ui/badge'
 import { Button } from 'core-web/src/components/ui/button'
 import { Input } from 'core-web/src/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from 'core-web/src/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'core-web/src/components/ui/table'
 import { cn } from 'core-web/src/lib/utils'
-import { useAdminLibraries, useOptimization } from '@/api/hooks'
+import { useAdminLibraries, useEnqueueOptimization, useOptimization } from '@/api/hooks'
+import { JobStateBadge, OptimizationOriginals, OptimizationQueue } from './OptimizationQueue'
+import { OptimizationProfilesDialog } from './OptimizationProfilesDialog'
 
 const ANY = 'any'
 const GOALS: OptimizeGoal[] = ['both', 'compatibility', 'space']
 const ACTIONS = ['todo', 'convert', 'optional', 'review', 'none', 'all'] as const
 const OPERATIONS = ['encode', 'remux', 'audio', 'subtitles'] as const
 const PRIORITIES = ['transcode', 'audio', 'remux', 'space'] as const
+const VIEWS = ['suggestions', 'queue', 'originals'] as const
+type View = (typeof VIEWS)[number]
 
 /** Filtry ze search params (sdílitelná adresa, zpět v prohlížeči). */
 function readFilters(sp: URLSearchParams): OptimizeFilters {
@@ -52,14 +69,66 @@ function trackLabel(tr: OptimizeTrack): string {
   return `${tr.codec.toUpperCase()}${ch}${tr.language ? ` ${tr.language}` : ''}`
 }
 
+/** Lze soubor zařadit do fronty? (je co převést a nemá rozpracovanou úlohu) */
+function selectable(item: OptimizeItem): boolean {
+  return (item.plan.action === 'convert' || item.plan.action === 'optional') && !item.job
+}
+
 /**
  * Optimalizace knihovny: které soubory převést do cílového formátu (MP4,
- * H.264, AAC stereo + původní 5.1), proč a co to ušetří. Jen čtení –
- * zařazení do fronty převodů je samostatný krok.
+ * H.264, AAC stereo + původní 5.1), proč a co to ušetří; fronta převodů
+ * a originály nahrazených souborů.
  */
 export function AdminOptimizationPage() {
   const { t } = useTranslation()
   const [sp, setSp] = useSearchParams()
+  const [profilesOpen, setProfilesOpen] = useState(false)
+  const view: View = (VIEWS as readonly string[]).includes(sp.get('view') ?? '') ? (sp.get('view') as View) : 'suggestions'
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <nav className="inline-flex rounded-lg bg-muted p-1" aria-label={t('video.admin.optimization.views.label')}>
+          {VIEWS.map((v) => (
+            <button
+              key={v}
+              type="button"
+              onClick={() =>
+                setSp(
+                  (prev) => {
+                    const next = new URLSearchParams(prev)
+                    if (v === 'suggestions') next.delete('view')
+                    else next.set('view', v)
+                    return next
+                  },
+                  { replace: true },
+                )
+              }
+              aria-pressed={view === v}
+              className={cn(
+                'rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors',
+                view === v && 'bg-background text-foreground shadow-sm',
+              )}
+            >
+              {t(`video.admin.optimization.views.${v}`)}
+            </button>
+          ))}
+        </nav>
+        <Button variant="outline" size="sm" onClick={() => setProfilesOpen(true)}>
+          <Settings2Icon />
+          {t('video.admin.optimization.profiles.open')}
+        </Button>
+      </div>
+      {view === 'queue' ? <OptimizationQueue /> : view === 'originals' ? <OptimizationOriginals /> : <Suggestions />}
+      <OptimizationProfilesDialog open={profilesOpen} onOpenChange={setProfilesOpen} />
+    </div>
+  )
+}
+
+function Suggestions() {
+  const { t } = useTranslation()
+  const [sp, setSp] = useSearchParams()
+  const [selected, setSelected] = useState<Set<string>>(() => new Set())
   const filters = useMemo(() => readFilters(sp), [sp])
   const page = Math.max(1, Number(sp.get('page')) || 1)
   const data = useOptimization(filters, page)
@@ -76,8 +145,22 @@ export function AdminOptimizationPage() {
       },
       { replace: true },
     )
+  const setFilter = (key: string, value: string | undefined) => {
+    const norm = value && value !== ANY ? value : undefined
+    if ((sp.get(key) || undefined) !== norm) setSelected(new Set())
+    set(key, value)
+  }
+  const toggle = (id: string, on: boolean) =>
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (on) next.add(id)
+      else next.delete(id)
+      return next
+    })
 
   const goal = filters.goal ?? 'both'
+  const pageItems = data.data?.items.filter(selectable) ?? []
+  const allOnPage = pageItems.length > 0 && pageItems.every((i) => selected.has(i.media_id))
 
   return (
     <div className="space-y-4">
@@ -88,7 +171,7 @@ export function AdminOptimizationPage() {
           <button
             key={g}
             type="button"
-            onClick={() => set('goal', g === 'both' ? undefined : g)}
+            onClick={() => setFilter('goal', g === 'both' ? undefined : g)}
             aria-pressed={goal === g}
             className={cn(
               'rounded-md px-3 py-1.5 text-sm font-medium text-muted-foreground transition-colors',
@@ -100,20 +183,20 @@ export function AdminOptimizationPage() {
         ))}
       </nav>
 
-      {data.data ? <Summary list={data.data} onAction={(a) => set('action', a)} /> : null}
+      {data.data ? <Summary list={data.data} onAction={(a) => setFilter('action', a)} /> : null}
 
       <div className="flex flex-wrap items-center gap-2">
         <FilterSelect
           label={t('video.admin.playback.library')}
           value={filters.library}
-          onChange={(v) => set('library', v)}
+          onChange={(v) => setFilter('library', v)}
           options={(libraries.data ?? []).map((l) => [l.id, l.name])}
           anyLabel={t('video.admin.playback.allLibraries')}
         />
         <FilterSelect
           label={t('video.admin.optimization.filters.kind')}
           value={filters.kind}
-          onChange={(v) => set('kind', v)}
+          onChange={(v) => setFilter('kind', v)}
           options={[
             ['movie', t('video.admin.optimization.kinds.movie')],
             ['episode', t('video.admin.optimization.kinds.episode')],
@@ -123,35 +206,35 @@ export function AdminOptimizationPage() {
         <FilterSelect
           label={t('video.admin.optimization.filters.action')}
           value={filters.action === 'todo' ? undefined : filters.action}
-          onChange={(v) => set('action', v)}
+          onChange={(v) => setFilter('action', v)}
           options={ACTIONS.filter((a) => a !== 'todo').map((a) => [a, t(`video.admin.optimization.actions.${a}`)])}
           anyLabel={t('video.admin.optimization.actions.todo')}
         />
         <FilterSelect
           label={t('video.admin.optimization.filters.operation')}
           value={filters.operation}
-          onChange={(v) => set('operation', v)}
+          onChange={(v) => setFilter('operation', v)}
           options={OPERATIONS.map((o) => [o, t(`video.admin.optimization.operations.${o}`)])}
           anyLabel={t('video.admin.optimization.operations.any')}
         />
         <FilterSelect
           label={t('video.admin.optimization.filters.priority')}
           value={filters.priority}
-          onChange={(v) => set('priority', v)}
+          onChange={(v) => setFilter('priority', v)}
           options={PRIORITIES.map((p) => [p, t(`video.admin.optimization.priorities.${p}`)])}
           anyLabel={t('video.admin.optimization.priorities.any')}
         />
         <FilterSelect
           label={t('video.admin.optimization.filters.client')}
           value={filters.client}
-          onChange={(v) => set('client', v)}
+          onChange={(v) => setFilter('client', v)}
           options={(data.data?.clients ?? []).map((c) => [c, t(`video.admin.optimization.clients.${c}`, { defaultValue: c })])}
           anyLabel={t('video.admin.optimization.clients.any')}
         />
         <FilterSelect
           label={t('video.admin.optimization.filters.surround')}
           value={filters.surround === undefined ? undefined : filters.surround ? '1' : '0'}
-          onChange={(v) => set('surround', v)}
+          onChange={(v) => setFilter('surround', v)}
           options={[
             ['1', t('video.admin.optimization.surround.yes')],
             ['0', t('video.admin.optimization.surround.no')],
@@ -165,11 +248,18 @@ export function AdminOptimizationPage() {
           placeholder={t('video.admin.optimization.search')}
           aria-label={t('video.admin.optimization.search')}
           onKeyDown={(e) => {
-            if (e.key === 'Enter') set('q', e.currentTarget.value.trim())
+            if (e.key === 'Enter') setFilter('q', e.currentTarget.value.trim())
           }}
-          onBlur={(e) => set('q', e.currentTarget.value.trim())}
+          onBlur={(e) => setFilter('q', e.currentTarget.value.trim())}
         />
       </div>
+
+      <EnqueueBar
+        filters={filters}
+        selected={[...selected]}
+        filtered={data.data ? enqueueable(data.data.counts.action, filters.action) : 0}
+        onDone={() => setSelected(new Set())}
+      />
 
       {data.isPending ? (
         <LoadingList count={6} />
@@ -188,6 +278,16 @@ export function AdminOptimizationPage() {
             <Table>
               <TableHeader>
                 <TableRow>
+                  <TableHead className="w-10">
+                    <input
+                      type="checkbox"
+                      className="size-4 accent-primary"
+                      aria-label={t('video.admin.optimization.enqueue.selectPage')}
+                      checked={allOnPage}
+                      disabled={pageItems.length === 0}
+                      onChange={(e) => pageItems.forEach((i) => toggle(i.media_id, e.currentTarget.checked))}
+                    />
+                  </TableHead>
                   <TableHead className="min-w-56">{t('video.admin.optimization.columns.title')}</TableHead>
                   <TableHead className="min-w-44">{t('video.admin.optimization.columns.source')}</TableHead>
                   <TableHead className="min-w-48">{t('video.admin.optimization.columns.reasons')}</TableHead>
@@ -201,7 +301,12 @@ export function AdminOptimizationPage() {
               </TableHeader>
               <TableBody>
                 {data.data.items.map((item) => (
-                  <ItemRow key={item.media_id} item={item} />
+                  <ItemRow
+                    key={item.media_id}
+                    item={item}
+                    selected={selected.has(item.media_id)}
+                    onSelect={(on) => toggle(item.media_id, on)}
+                  />
                 ))}
               </TableBody>
             </Table>
@@ -315,14 +420,24 @@ const actionVariant: Record<OptimizeAction, 'default' | 'secondary' | 'destructi
   none: 'outline',
 }
 
-function ItemRow({ item }: { item: OptimizeItem }) {
+function ItemRow({ item, selected, onSelect }: { item: OptimizeItem; selected: boolean; onSelect: (on: boolean) => void }) {
   const { t } = useTranslation()
   const plan = item.plan
   const link = item.kind === 'movie' ? `/movies/${item.movie_id}` : item.show_id ? `/shows/${item.show_id}` : undefined
   const clients = Object.keys(plan.before).filter((c) => plan.before[c] !== 'direct')
   const usage = item.usage.transcode_seconds + item.usage.transcode_audio_seconds + item.usage.remux_seconds
   return (
-    <TableRow className="align-top">
+    <TableRow className="align-top" data-state={selected ? 'selected' : undefined}>
+      <TableCell>
+        <input
+          type="checkbox"
+          className="mt-1 size-4 accent-primary"
+          aria-label={t('video.admin.optimization.enqueue.select', { title: titleOf(item) })}
+          checked={selected}
+          disabled={!selectable(item)}
+          onChange={(e) => onSelect(e.currentTarget.checked)}
+        />
+      </TableCell>
       <TableCell>
         <div className="flex flex-wrap items-center gap-2">
           {link ? (
@@ -333,6 +448,7 @@ function ItemRow({ item }: { item: OptimizeItem }) {
             <span className="font-medium">{titleOf(item)}</span>
           )}
           <Badge variant={actionVariant[plan.action]}>{t(`video.admin.optimization.actions.${plan.action}`)}</Badge>
+          {item.job ? <JobStateBadge state={item.job.state} progress={item.job.progress} /> : null}
         </div>
         <p className="break-all text-xs text-muted-foreground">{item.file_path}</p>
         <p className="text-xs text-muted-foreground">{item.library_name}</p>
@@ -454,4 +570,89 @@ function Pager({ page, pages, total, onPage }: { page: number; pages: number; to
       </div>
     </div>
   )
+}
+
+/** Kolik souborů zařadí „vše podle filtru“ (počty nezohledňují filtr akce). */
+function enqueueable(counts: Partial<Record<OptimizeAction, number>>, action: OptimizeFilters['action']): number {
+  const convert = counts.convert ?? 0
+  const optional = counts.optional ?? 0
+  switch (action) {
+    case 'convert':
+      return convert
+    case 'optional':
+      return optional
+    case 'review':
+    case 'none':
+      return 0
+    default:
+      return convert + optional
+  }
+}
+
+/** Zařazení vybraných souborů nebo všech podle filtru do fronty převodů. */
+function EnqueueBar({
+  filters,
+  selected,
+  filtered,
+  onDone,
+}: {
+  filters: OptimizeFilters
+  selected: string[]
+  filtered: number
+  onDone: () => void
+}) {
+  const { t } = useTranslation()
+  const enqueue = useEnqueueOptimization()
+  const [confirm, setConfirm] = useState<'selected' | 'all' | null>(null)
+  const count = confirm === 'selected' ? selected.length : filtered
+
+  const run = (all: boolean) =>
+    enqueue.mutate(
+      { filters, media_ids: all ? [] : selected, all },
+      {
+        onSuccess: (res) => {
+          toast.success(t('video.admin.optimization.enqueue.done', { count: res.queued }), {
+            description: skippedText(res, t),
+          })
+          onDone()
+        },
+        onError: (err) => toast.error(err.message),
+      },
+    )
+
+  return (
+    <div className="flex flex-wrap items-center gap-2 rounded-xl border bg-muted/30 p-2 text-sm">
+      <span className="px-1 text-muted-foreground">
+        {t('video.admin.optimization.enqueue.selected', { count: selected.length })}
+      </span>
+      <Button size="sm" disabled={selected.length === 0 || enqueue.isPending} onClick={() => setConfirm('selected')}>
+        <ListPlusIcon />
+        {t('video.admin.optimization.enqueue.selectedButton')}
+      </Button>
+      <Button size="sm" variant="outline" disabled={filtered === 0 || enqueue.isPending} onClick={() => setConfirm('all')}>
+        {t('video.admin.optimization.enqueue.allButton', { count: filtered })}
+      </Button>
+      <AlertDialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>{t('video.admin.optimization.enqueue.confirmTitle', { count })}</AlertDialogTitle>
+            <AlertDialogDescription>{t('video.admin.optimization.enqueue.confirmText')}</AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+            <AlertDialogAction onClick={() => run(confirm === 'all')}>
+              {t('video.admin.optimization.enqueue.confirmButton')}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  )
+}
+
+function skippedText(res: OptimizeEnqueueResult, t: TFunction): string | undefined {
+  const parts = Object.entries(res.skipped)
+    .filter(([, n]) => n)
+    .map(([reason, n]) => t(`video.admin.optimization.enqueue.skipped.${reason}`, { count: n, defaultValue: `${reason}: ${n}` }))
+  return parts.length ? parts.join(', ') : undefined
 }

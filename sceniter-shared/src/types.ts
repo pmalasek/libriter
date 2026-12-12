@@ -818,6 +818,8 @@ export interface OptimizeItem {
     remux_seconds: number
   }
   version: string
+  /** Rozpracovaná úloha převodu souboru. */
+  job?: { id: string; state: OptimizeJobState; progress: number }
 }
 
 export interface OptimizeCounts {
@@ -868,6 +870,90 @@ export interface OptimizeProfileOverride {
 export interface OptimizeProfiles {
   defaults: Record<'movie' | 'episode', OptimizeProfile>
   overrides: OptimizeProfileOverride[]
+}
+
+// ---- fronta převodů (GET /sceniter/admin/optimization/jobs) ----
+
+export type OptimizeJobState =
+  | 'queued'
+  | 'running'
+  | 'verifying'
+  | 'ready'
+  | 'swapping'
+  | 'done'
+  | 'restoring'
+  | 'restored'
+  | 'paused'
+  | 'error'
+  | 'cancelled'
+
+export type OptimizeJobAction = 'pause' | 'resume' | 'cancel' | 'retry' | 'restore' | 'delete_original'
+
+export interface OptimizeJob {
+  id: string
+  media_id?: string
+  kind: 'movie' | 'episode'
+  title: string
+  source_path: string
+  source_size: number
+  profile: OptimizeProfile
+  plan: OptimizePlan
+  state: OptimizeJobState
+  /** 0–1 */
+  progress: number
+  /** Násobek rychlosti přehrávání. */
+  speed?: number
+  eta_seconds?: number
+  target_path?: string
+  backup_path?: string
+  result_size?: number
+  backup_size?: number
+  error?: string
+  created_at: string
+  started_at?: string
+  finished_at?: string
+  updated_at: string
+}
+
+/** Proč fronta stojí: vypnutá, mimo okno, živý převod, zátěž, chybí ffmpeg. */
+export type OptimizeHold = '' | 'disabled' | 'window' | 'live' | 'load' | 'no_ffmpeg'
+
+export interface OptimizeJobs {
+  jobs: OptimizeJob[]
+  status: {
+    enabled: boolean
+    /** "00:00-06:00"; prázdné = kdykoli */
+    window: string
+    hold: OptimizeHold
+    current?: string
+    suspended: boolean
+    /** Úlohy připravené k výměně, jejichž soubor se právě přehrává. */
+    waiting_play: string[]
+  }
+  counts: Partial<Record<OptimizeJobState, number>>
+}
+
+export interface OptimizeEnqueueResult {
+  queued: number
+  skipped: Partial<Record<'not_needed' | 'review' | 'queued' | 'read_only', number>>
+}
+
+export interface OptimizeOriginal {
+  job_id: string
+  media_id?: string
+  title: string
+  path: string
+  source_path: string
+  target_path: string
+  size: number
+  result_size: number
+  finished_at?: string
+}
+
+export interface OptimizeOriginals {
+  items: OptimizeOriginal[]
+  total_size: number
+  disks: { library_id: string; name: string; free: number; total: number }[]
 }
 
 // ---- statistika sledování (GET /sceniter/admin/watching) ----
