@@ -1,17 +1,16 @@
-import { registerTranslations, type CoreCatalog } from 'core-shared'
+import { registerTranslationLoaders, type CoreCatalog } from 'core-shared'
 
-import cs from './locales/cs'
-import de from './locales/de'
 import en from './locales/en'
-import es from './locales/es'
-import fr from './locales/fr'
-
-/** Katalogy Sceniteru (bez textů jádra) – pro kontrolu úplnosti. */
-export const sceniterCatalogs = { en, cs, fr, de, es } as const
 
 // Texty Sceniteru (a přepsané texty jádra – název aplikace, úvod
-// přihlášení) se přidají do sdílené instance hned při importu balíčku.
-registerTranslations(sceniterCatalogs)
+// přihlášení) se přidají do sdílené instance: `en` hned, ostatní jazyky
+// dynamicky při prvním použití.
+registerTranslationLoaders(en, {
+  cs: () => import('./locales/cs'),
+  fr: () => import('./locales/fr'),
+  de: () => import('./locales/de'),
+  es: () => import('./locales/es'),
+})
 
 declare module 'i18next' {
   interface CustomTypeOptions {

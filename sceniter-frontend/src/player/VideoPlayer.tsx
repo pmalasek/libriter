@@ -54,7 +54,7 @@ import { saveProgress, usePlayback } from '@/api/hooks'
 import { PlayerSeekBar, PlayerVolume } from './PlayerSeekBar'
 import { detectProfile, deviceId, hasNativeHls } from './profile'
 
-type HlsInstance = import('hls.js').default
+type HlsInstance = import('hls.js/light').default
 
 const ASPECTS: AspectRatio[] = ['4:3', '16:9']
 
@@ -292,7 +292,7 @@ export function VideoPlayer({
       video.addEventListener('loadedmetadata', onMeta, { once: true })
       video.addEventListener('error', onError)
       if (useHlsJs) {
-        void import('hls.js').then(({ default: Hls }) => {
+        void import('hls.js/light').then(({ default: Hls }) => {
           if (cancelled) return
           if (!Hls.isSupported()) {
             video.src = srcUrl

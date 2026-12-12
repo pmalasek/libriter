@@ -41,8 +41,42 @@ export default defineConfig({
   build: {
     outDir,
     emptyOutDir: true,
-    // hls.js (~575 kB) se načítá dynamicky až v přehrávači a dál dělit nejde
-    // (je to jeden předsestavený soubor) – limit je nad ním, ať varování nehlásí šum.
-    chunkSizeWarningLimit: 600,
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            // Sloučí jádro i produkt pro každý dynamicky načítaný jazyk do jednoho chunku.
+            {
+              debugName: 'locale',
+              name(id) {
+                const m = /\/i18n\/locales\/(cs|de|es|fr)(?:\/|\.ts$)/.exec(id)
+                return m ? `locale-${m[1]}` : null
+              },
+              priority: 40,
+            },
+            {
+              name: 'vendor-react',
+              test: /\/node_modules\/(react|react-dom|scheduler|react-router)\//,
+              priority: 30,
+            },
+            {
+              name: 'vendor-ui',
+              test: /\/node_modules\/(radix-ui|@radix-ui|@floating-ui|sonner|react-remove-scroll|react-remove-scroll-bar|react-style-singleton|aria-hidden|use-callback-ref|use-sidecar)\//,
+              priority: 20,
+            },
+            {
+              name: 'vendor-query',
+              test: /\/node_modules\/@tanstack\//,
+              priority: 20,
+            },
+            {
+              name: 'vendor-i18n',
+              test: /\/node_modules\/(i18next|react-i18next)\//,
+              priority: 20,
+            },
+          ],
+        },
+      },
+    },
   },
 })
