@@ -19,14 +19,24 @@ const probeTimeout = 2 * time.Minute
 
 type ffprobeOutput struct {
 	Streams []struct {
-		Index       int               `json:"index"`
-		CodecType   string            `json:"codec_type"`
-		CodecName   string            `json:"codec_name"`
-		Profile     string            `json:"profile"`
-		Width       int               `json:"width"`
-		Height      int               `json:"height"`
-		PixFmt      string            `json:"pix_fmt"`
-		Channels    int               `json:"channels"`
+		Index      int    `json:"index"`
+		CodecType  string `json:"codec_type"`
+		CodecName  string `json:"codec_name"`
+		Profile    string `json:"profile"`
+		Width      int    `json:"width"`
+		Height     int    `json:"height"`
+		PixFmt     string `json:"pix_fmt"`
+		Channels   int    `json:"channels"`
+		Layout     string `json:"channel_layout"`
+		SAR        string `json:"sample_aspect_ratio"`
+		Transfer   string `json:"color_transfer"`
+		FrameRate  string `json:"avg_frame_rate"`
+		RFrameRate string `json:"r_frame_rate"`
+		FieldOrder string `json:"field_order"`
+		SideData   []struct {
+			Type     string  `json:"side_data_type"`
+			Rotation float64 `json:"rotation"`
+		} `json:"side_data_list"`
 		Tags        map[string]string `json:"tags"`
 		Disposition map[string]int    `json:"disposition"`
 	} `json:"streams"`
@@ -96,9 +106,28 @@ func parseProbe(data []byte) *storage.Probe {
 			ch := s.Channels
 			st.Channels = &ch
 		}
+		if kind == "audio" {
+			st.Profile, st.ChannelLayout = strPtr(s.Profile), strPtr(s.Layout)
+			st.IsComment = s.Disposition["comment"] == 1
+			st.IsVisualImpaired = s.Disposition["visual_impaired"] == 1
+		}
 		if kind == "video" && p.VideoCodec == "" {
 			p.VideoCodec, p.VideoProfile = s.CodecName, s.Profile
 			p.Width, p.Height, p.PixFmt = s.Width, s.Height, s.PixFmt
+			if s.SAR != "" && s.SAR != "0:1" && s.SAR != "N/A" {
+				p.SampleAspect = s.SAR
+			}
+			p.ColorTransfer = s.Transfer
+			p.FrameRate = frameRate(s.FrameRate, s.RFrameRate)
+			if s.FieldOrder != "unknown" {
+				p.FieldOrder = s.FieldOrder
+			}
+			p.Rotation = rotation(s.Tags["rotate"])
+			for _, sd := range s.SideData {
+				if sd.Type == "Display Matrix" && sd.Rotation != 0 {
+					p.Rotation = int(sd.Rotation)
+				}
+			}
 		}
 		p.Streams = append(p.Streams, st)
 	}
@@ -160,4 +189,20 @@ func truncate(s string, n int) string {
 		return s
 	}
 	return s[:n]
+}
+
+// frameRate vrátí průměrnou snímkovou frekvenci („25/1“), jinak základní.
+func frameRate(avg, base string) string {
+	for _, v := range []string{avg, base} {
+		if v != "" && v != "0/0" && v != "N/A" {
+			return v
+		}
+	}
+	return ""
+}
+
+// rotation přečte tag rotate (starší MP4 z telefonů).
+func rotation(tag string) int {
+	n, _ := strconv.Atoi(strings.TrimSpace(tag))
+	return n
 }

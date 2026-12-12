@@ -717,6 +717,155 @@ export interface PlaybackStats {
   files: PlaybackFile[]
 }
 
+// ---- optimalizace knihovny (GET /sceniter/admin/optimization) ----
+
+export type OptimizeGoal = 'compatibility' | 'space' | 'both'
+export type OptimizeAction = 'none' | 'convert' | 'optional' | 'review'
+export type OptimizePriority = 'transcode' | 'audio' | 'remux' | 'space' | ''
+
+/** Cíl převodu: rozměry, kvalita x264 a datový tok nového sterea. */
+export interface OptimizeProfile {
+  goal: OptimizeGoal
+  max_width: number
+  max_height: number
+  crf: number
+  preset: string
+  stereo_bitrate: number
+}
+
+export interface OptimizeAudioPlan {
+  source: number
+  op: 'copy' | 'aac' | 'ac3'
+  codec: string
+  channels: number
+  bitrate?: number
+  language?: string
+  title?: string
+  default: boolean
+  comment?: boolean
+  visual_impaired?: boolean
+  added?: boolean
+}
+
+export interface OptimizeSubtitlePlan {
+  source?: number
+  external?: string
+  op: 'mov_text' | 'extract'
+  language?: string
+  title?: string
+  forced: boolean
+  default: boolean
+}
+
+export interface OptimizePlan {
+  action: OptimizeAction
+  priority: OptimizePriority
+  reasons: string[]
+  lossy: string[]
+  container: string
+  video: { op: 'copy' | 'encode'; source: number; width: number; height: number; deinterlace?: boolean }
+  audio: OptimizeAudioPlan[]
+  subtitles: OptimizeSubtitlePlan[]
+  /** Režim přehrávání podle klienta před převodem a po něm (web, safari, tvos, androidtv, androidtv_surround). */
+  before: Record<string, PlaybackMode>
+  after: Record<string, PlaybackMode>
+  incomplete: boolean
+  added_bytes?: number
+}
+
+export interface OptimizeTrack {
+  index?: number
+  codec: string
+  channels?: number
+  language?: string
+  comment?: boolean
+  external?: boolean
+}
+
+export interface OptimizeItem {
+  media_id: string
+  kind: 'movie' | 'episode'
+  movie_id?: string
+  show_id?: string
+  episode_id?: string
+  title: string
+  year?: number
+  season?: number
+  episode?: number
+  library_id: string
+  library_name: string
+  file_path: string
+  size_bytes: number
+  duration_sec?: number
+  container?: string
+  video_codec?: string
+  width?: number
+  height?: number
+  audio: OptimizeTrack[]
+  subtitles: OptimizeTrack[]
+  surround: boolean
+  plan: OptimizePlan
+  profile: OptimizeProfile
+  usage: {
+    plays: number
+    seconds: number
+    transcode_seconds: number
+    transcode_audio_seconds: number
+    remux_seconds: number
+  }
+  version: string
+}
+
+export interface OptimizeCounts {
+  total: number
+  action: Partial<Record<OptimizeAction, number>>
+  priority: Partial<Record<Exclude<OptimizePriority, ''>, number>>
+  transcode_seconds: number
+  transcode_audio_seconds: number
+  remux_seconds: number
+  size_bytes: number
+}
+
+export interface OptimizeList {
+  items: OptimizeItem[]
+  total: number
+  page: number
+  per_page: number
+  counts: OptimizeCounts
+  usage_days: number
+  clients: string[]
+  incomplete: number
+}
+
+/** Filtry seznamu Optimalizace (prázdné = bez omezení). */
+export interface OptimizeFilters {
+  goal?: OptimizeGoal
+  library?: string
+  show?: string
+  kind?: 'movie' | 'episode'
+  action?: 'todo' | OptimizeAction | 'all'
+  operation?: 'encode' | 'remux' | 'audio' | 'subtitles'
+  codec?: string
+  min_height?: number
+  max_height?: number
+  surround?: boolean
+  client?: string
+  priority?: Exclude<OptimizePriority, ''>
+  q?: string
+}
+
+export interface OptimizeProfileOverride {
+  kind: 'movie' | 'episode'
+  library_id?: string
+  show_id?: string
+  profile: OptimizeProfile
+}
+
+export interface OptimizeProfiles {
+  defaults: Record<'movie' | 'episode', OptimizeProfile>
+  overrides: OptimizeProfileOverride[]
+}
+
 // ---- statistika sledování (GET /sceniter/admin/watching) ----
 
 /**

@@ -65,6 +65,8 @@ type Deps struct {
 
 	// Watching čte historii sledování pro administraci.
 	Watching *service.Watching
+	// Optimize analyzuje knihovnu pro stránku Optimalizace.
+	Optimize *service.Optimization
 }
 
 // Handler obsluhuje API Sceniteru.
@@ -190,6 +192,9 @@ func (h *Handler) Routes(r chi.Router) {
 					r.Get("/admin/watching", h.WatchingOverview)
 					r.Get("/admin/watching/{userId}", h.WatchingUser)
 					r.Get("/admin/playback-stats", h.PlaybackStats)
+					r.Get("/admin/optimization", h.OptimizationList)
+					r.Get("/admin/optimization/profiles", h.OptimizationProfiles)
+					r.Put("/admin/optimization/profiles", h.SaveOptimizationProfile)
 					r.Get("/admin/transcode", h.TranscodeSessions)
 					r.Delete("/admin/transcode/{session}", h.StopTranscode)
 				})

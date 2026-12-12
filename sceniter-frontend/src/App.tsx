@@ -35,6 +35,7 @@ const AdminTranscodePage = lazyPage(() => import('@/pages/admin/AdminTranscodePa
 const AdminTrashPage = lazyPage(() => import('@/pages/admin/AdminTrashPage'), 'AdminTrashPage')
 const AdminWatchingPage = lazyPage(() => import('@/pages/admin/AdminWatchingPage'), 'AdminWatchingPage')
 const AdminWatchingUserPage = lazyPage(() => import('@/pages/admin/AdminWatchingUserPage'), 'AdminWatchingUserPage')
+const AdminOptimizationPage = lazyPage(() => import('@/pages/admin/AdminOptimizationPage'), 'AdminOptimizationPage')
 const AdminUsersPage = lazyPage(() => import('@/pages/admin/AdminUsersPage'), 'AdminUsersPage')
 const AdminSettingsPage = lazyPage(() => import('core-web/src/pages/admin/AdminSettingsPage'), 'AdminSettingsPage')
 const AdminAuditPage = lazyPage(() => import('core-web/src/pages/admin/AdminAuditPage'), 'AdminAuditPage')
@@ -74,6 +75,7 @@ export function App() {
                 <Route path="transcode" element={<AdminTranscodePage />} />
                 <Route path="watching" element={<AdminWatchingPage />} />
                 <Route path="watching/:userId" element={<AdminWatchingUserPage />} />
+                <Route path="optimization" element={<AdminOptimizationPage />} />
               </Route>
             </Route>
           </Route>

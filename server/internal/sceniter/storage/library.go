@@ -620,30 +620,33 @@ func (s *Store) ListMedia(ctx context.Context, movieID, episodeID *uuid.UUID) ([
 	return out, nil
 }
 
-// GetMedia vrátí soubor se stopami a externími titulky.
-func (s *Store) GetMedia(ctx context.Context, id uuid.UUID) (*model.MediaFile, error) {
+// mediaCols jsou sloupce sc_media_files (alias mf) pro scanMedia.
+const mediaCols = `mf.id, mf.movie_id, mf.episode_id, mf.file_path, mf.size_bytes, mf.mtime, mf.container,
+	mf.duration_sec, mf.bitrate, mf.video_codec, mf.video_profile, mf.width, mf.height, mf.pix_fmt, mf.probed_at,
+	mf.probe_error, mf.probe_version, mf.sample_aspect, mf.color_transfer, mf.rotation, mf.frame_rate, mf.field_order`
+
+// scanMedia přečte řádek mediaCols; extra jsou cíle dalších sloupců za nimi.
+func scanMedia(sc interface{ Scan(...any) error }, extra ...any) (model.MediaFile, error) {
 	var (
 		mf                                     model.MediaFile
 		container, vcodec, vprofile, pix, perr sql.NullString
 		duration                               sql.NullFloat64
 		bitrate, width, height                 sql.NullInt64
 		mtime, probed                          sql.NullTime
+		sar, transfer, fps, field              sql.NullString
+		rotation                               sql.NullInt64
 	)
-	err := s.db.QueryRowContext(ctx, `
-		SELECT id, movie_id, episode_id, file_path, size_bytes, mtime, container, duration_sec, bitrate,
-		       video_codec, video_profile, width, height, pix_fmt, probed_at, probe_error
-		FROM sc_media_files WHERE id = ?1`, id).Scan(
-		&mf.ID, &mf.MovieID, &mf.EpisodeID, &mf.FilePath, &mf.SizeBytes, &mtime, &container, &duration, &bitrate,
-		&vcodec, &vprofile, &width, &height, &pix, &probed, &perr)
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
-		return nil, fmt.Errorf("get media: %w", err)
+	dest := []any{&mf.ID, &mf.MovieID, &mf.EpisodeID, &mf.FilePath, &mf.SizeBytes, &mtime, &container, &duration, &bitrate,
+		&vcodec, &vprofile, &width, &height, &pix, &probed, &perr,
+		&mf.ProbeVersion, &sar, &transfer, &rotation, &fps, &field}
+	if err := sc.Scan(append(dest, extra...)...); err != nil {
+		return mf, err
 	}
 	mf.Container, mf.DurationSec, mf.Bitrate = ptrString(container), ptrFloat(duration), ptrInt64(bitrate)
 	mf.VideoCodec, mf.VideoProfile, mf.PixFmt = ptrString(vcodec), ptrString(vprofile), ptrString(pix)
 	mf.Width, mf.Height, mf.ProbeError = ptrInt(width), ptrInt(height), ptrString(perr)
+	mf.SampleAspect, mf.ColorTransfer, mf.Rotation, mf.FrameRate = ptrString(sar), ptrString(transfer), ptrInt(rotation), ptrString(fps)
+	mf.FieldOrder = ptrString(field)
 	if mtime.Valid {
 		t := mtime.Time
 		mf.ModTime = &t
@@ -652,25 +655,34 @@ func (s *Store) GetMedia(ctx context.Context, id uuid.UUID) (*model.MediaFile, e
 		t := probed.Time
 		mf.ProbedAt = &t
 	}
+	mf.Streams = []model.Stream{}
+	mf.Subtitles = []model.ExternalSubtitle{}
+	return mf, nil
+}
+
+// GetMedia vrátí soubor se stopami a externími titulky.
+func (s *Store) GetMedia(ctx context.Context, id uuid.UUID) (*model.MediaFile, error) {
+	mf, err := scanMedia(s.db.QueryRowContext(ctx, `SELECT `+mediaCols+` FROM sc_media_files mf WHERE mf.id = ?1`, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get media: %w", err)
+	}
 
 	mf.Streams = []model.Stream{}
-	rows, err := s.db.QueryContext(ctx, `
-		SELECT idx, kind, codec, language, title, channels, is_default, is_forced
+	rows, err := s.db.QueryContext(ctx, `SELECT media_file_id, `+streamCols+`
 		FROM sc_streams WHERE media_file_id = ?1 ORDER BY idx`, id)
 	if err != nil {
 		return nil, fmt.Errorf("streams: %w", err)
 	}
 	for rows.Next() {
-		var (
-			st                 model.Stream
-			codec, lang, title sql.NullString
-			channels           sql.NullInt64
-		)
-		if err := rows.Scan(&st.Index, &st.Kind, &codec, &lang, &title, &channels, &st.IsDefault, &st.IsForced); err != nil {
+		var owner uuid.UUID
+		st, err := scanStream(rows, &owner)
+		if err != nil {
 			rows.Close()
 			return nil, err
 		}
-		st.Codec, st.Language, st.Title, st.Channels = ptrString(codec), ptrString(lang), ptrString(title), ptrInt(channels)
 		mf.Streams = append(mf.Streams, st)
 	}
 	rows.Close()
@@ -759,4 +771,24 @@ func (s *Store) Stats(ctx context.Context) (Stats, error) {
 		Scan(&st.Movies, &st.Shows, &st.Episodes, &st.Files, &st.TotalBytes, &st.UnmatchedMovies, &st.UnmatchedShows,
 			&st.FailedMovies, &st.FailedShows)
 	return st, err
+}
+
+// streamCols jsou sloupce sc_streams pro scanStream (za media_file_id).
+const streamCols = `idx, kind, codec, language, title, channels, is_default, is_forced,
+	profile, channel_layout, is_comment, is_visual_impaired`
+
+// scanStream přečte řádek „media_file_id, streamCols“.
+func scanStream(sc interface{ Scan(...any) error }, owner *uuid.UUID) (model.Stream, error) {
+	var (
+		st                                  model.Stream
+		codec, lang, title, profile, layout sql.NullString
+		channels                            sql.NullInt64
+	)
+	if err := sc.Scan(owner, &st.Index, &st.Kind, &codec, &lang, &title, &channels, &st.IsDefault, &st.IsForced,
+		&profile, &layout, &st.IsComment, &st.IsVisualImpaired); err != nil {
+		return st, err
+	}
+	st.Codec, st.Language, st.Title, st.Channels = ptrString(codec), ptrString(lang), ptrString(title), ptrInt(channels)
+	st.Profile, st.ChannelLayout = ptrString(profile), ptrString(layout)
+	return st, nil
 }

@@ -230,24 +230,31 @@ type Episode struct {
 
 // MediaFile je fyzický soubor s videem.
 type MediaFile struct {
-	ID           uuid.UUID          `json:"id"`
-	MovieID      *uuid.UUID         `json:"movie_id,omitempty"`
-	EpisodeID    *uuid.UUID         `json:"episode_id,omitempty"`
-	FilePath     string             `json:"file_path"`
-	SizeBytes    int64              `json:"size_bytes"`
-	ModTime      *time.Time         `json:"-"`
-	Container    *string            `json:"container,omitempty"`
-	DurationSec  *float64           `json:"duration_sec,omitempty"`
-	Bitrate      *int64             `json:"bitrate,omitempty"`
-	VideoCodec   *string            `json:"video_codec,omitempty"`
-	VideoProfile *string            `json:"video_profile,omitempty"`
-	Width        *int               `json:"width,omitempty"`
-	Height       *int               `json:"height,omitempty"`
-	PixFmt       *string            `json:"pix_fmt,omitempty"`
-	ProbedAt     *time.Time         `json:"probed_at,omitempty"`
-	ProbeError   *string            `json:"probe_error,omitempty"`
-	Streams      []Stream           `json:"streams"`
-	Subtitles    []ExternalSubtitle `json:"external_subtitles"`
+	ID           uuid.UUID  `json:"id"`
+	MovieID      *uuid.UUID `json:"movie_id,omitempty"`
+	EpisodeID    *uuid.UUID `json:"episode_id,omitempty"`
+	FilePath     string     `json:"file_path"`
+	SizeBytes    int64      `json:"size_bytes"`
+	ModTime      *time.Time `json:"-"`
+	Container    *string    `json:"container,omitempty"`
+	DurationSec  *float64   `json:"duration_sec,omitempty"`
+	Bitrate      *int64     `json:"bitrate,omitempty"`
+	VideoCodec   *string    `json:"video_codec,omitempty"`
+	VideoProfile *string    `json:"video_profile,omitempty"`
+	Width        *int       `json:"width,omitempty"`
+	Height       *int       `json:"height,omitempty"`
+	PixFmt       *string    `json:"pix_fmt,omitempty"`
+	ProbedAt     *time.Time `json:"probed_at,omitempty"`
+	ProbeError   *string    `json:"probe_error,omitempty"`
+	// ProbeVersion 2 = soubor má podrobné údaje níže (migrace 016).
+	ProbeVersion  int                `json:"probe_version"`
+	SampleAspect  *string            `json:"sample_aspect,omitempty"`
+	ColorTransfer *string            `json:"color_transfer,omitempty"`
+	Rotation      *int               `json:"rotation,omitempty"`
+	FrameRate     *string            `json:"frame_rate,omitempty"`
+	FieldOrder    *string            `json:"field_order,omitempty"`
+	Streams       []Stream           `json:"streams"`
+	Subtitles     []ExternalSubtitle `json:"external_subtitles"`
 }
 
 // Stream je stopa v souboru (podle ffprobe).
@@ -260,6 +267,12 @@ type Stream struct {
 	Channels  *int    `json:"channels,omitempty"`
 	IsDefault bool    `json:"is_default"`
 	IsForced  bool    `json:"is_forced"`
+	// Profile je profil kodeku (DTS-HD MA, E-AC-3 s Atmosem…).
+	Profile       *string `json:"profile,omitempty"`
+	ChannelLayout *string `json:"channel_layout,omitempty"`
+	// IsComment a IsVisualImpaired: komentář režiséra, audiopopis.
+	IsComment        bool `json:"is_comment,omitempty"`
+	IsVisualImpaired bool `json:"is_visual_impaired,omitempty"`
 }
 
 // ExternalSubtitle je soubor titulků vedle videa.

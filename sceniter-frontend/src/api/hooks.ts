@@ -27,6 +27,10 @@ import {
   type MetadataProvider,
   type MetadataSearchResponse,
   type MovieSummary,
+  type OptimizeFilters,
+  type OptimizeList,
+  type OptimizeProfile,
+  type OptimizeProfiles,
   type PlaybackMode,
   type PlaybackStats,
   type RefreshStatus,
@@ -408,6 +412,51 @@ export function useAdminPlaybackStats(days: number, library: string) {
       const stats = await apiFetch<PlaybackStats>(`${BASE}/admin/playback-stats?${params}`)
       return { ...stats, clients: list(stats.clients), files: list(stats.files) }
     },
+  })
+}
+
+// ---- optimalizace knihovny (admin) ----
+
+/** Parametry URL pro filtry seznamu Optimalizace. */
+export function optimizeParams(filters: OptimizeFilters, extra: Record<string, string> = {}): URLSearchParams {
+  const params = new URLSearchParams(extra)
+  for (const [key, value] of Object.entries(filters)) {
+    if (value === undefined || value === '' || value === null) continue
+    params.set(key, typeof value === 'boolean' ? (value ? '1' : '0') : String(value))
+  }
+  return params
+}
+
+/** Stránka doporučení převodu podle filtrů. */
+export function useOptimization(filters: OptimizeFilters, page: number, perPage = 50) {
+  return useQuery({
+    queryKey: queryKeys.adminOptimizationList(filters, page),
+    queryFn: async () => {
+      const params = optimizeParams(filters, { page: String(page), per_page: String(perPage) })
+      const res = await apiFetch<OptimizeList>(`${BASE}/admin/optimization?${params}`)
+      return { ...res, items: list(res.items), clients: list(res.clients) }
+    },
+    placeholderData: (prev) => prev,
+  })
+}
+
+export function useOptimizationProfiles() {
+  return useQuery({
+    queryKey: queryKeys.adminOptimizationProfiles,
+    queryFn: async () => {
+      const res = await apiFetch<OptimizeProfiles>(`${BASE}/admin/optimization/profiles`)
+      return { ...res, overrides: list(res.overrides) }
+    },
+  })
+}
+
+/** Uloží přepis profilu (profile null = smazat); obnoví doporučení. */
+export function useSaveOptimizationProfile() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: { kind: 'movie' | 'episode'; library_id?: string; show_id?: string; profile: OptimizeProfile | null }) =>
+      apiFetch<void>(`${BASE}/admin/optimization/profiles`, { method: 'PUT', json: body }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.adminOptimization }),
   })
 }
 

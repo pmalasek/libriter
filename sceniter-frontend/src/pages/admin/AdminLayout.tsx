@@ -17,6 +17,7 @@ export function AdminLayout() {
     { to: '/admin/issues', label: t('video.admin.nav.issues') },
     { to: '/admin/trash', label: t('video.admin.nav.trash') },
     { to: '/admin/transcode', label: t('video.admin.nav.transcode') },
+    { to: '/admin/optimization', label: t('video.admin.nav.optimization') },
     { to: '/admin/watching', label: t('video.admin.nav.watching') },
   ]
   const tabs: { to: string; label: string; end?: boolean }[] = [

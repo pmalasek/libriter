@@ -70,6 +70,7 @@ func (p *Product) Init(d product.Deps) error {
 	}
 	// Jména a e-maily uživatelů dodá jádro – úložiště Sceniteru tabulku users nečte.
 	deps.Watching = service.NewWatching(store, d.Users)
+	deps.Optimize = service.NewOptimization(store)
 
 	if cfg.Enabled() {
 		deps.Resources = service.NewResourceMonitor(d.Ctx, store)

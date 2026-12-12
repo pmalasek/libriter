@@ -301,6 +301,9 @@ func (s *Store) EnsureEpisode(ctx context.Context, k EpisodeKey) (uuid.UUID, err
 	return episodeID, tx.Commit()
 }
 
+// CurrentProbeVersion je verze údajů, které Probe ukládá (viz migrace 016).
+const CurrentProbeVersion = 2
+
 // Probe je výsledek ffprobe pro soubor.
 type Probe struct {
 	Container    string
@@ -311,7 +314,13 @@ type Probe struct {
 	PixFmt       string
 	Width        int
 	Height       int
-	Streams      []model.Stream
+	// Podrobnosti pro optimalizaci (probe_version 2).
+	SampleAspect  string
+	ColorTransfer string
+	Rotation      int
+	FrameRate     string
+	FieldOrder    string
+	Streams       []model.Stream
 	// Title je název vložený v kontejneru (tag title), "" = žádný.
 	Title string
 	Error string // ffprobe selhal; soubor se přesto založí
@@ -376,10 +385,14 @@ func (s *Store) SaveMedia(ctx context.Context, in SaveMediaInput) (uuid.UUID, er
 		_, err = tx.ExecContext(ctx, `
 			UPDATE sc_media_files SET
 			  container = ?2, duration_sec = ?3, bitrate = ?4, video_codec = ?5, video_profile = ?6,
-			  width = ?7, height = ?8, pix_fmt = ?9, probed_at = CURRENT_TIMESTAMP, probe_error = ?10
+			  width = ?7, height = ?8, pix_fmt = ?9, probed_at = CURRENT_TIMESTAMP, probe_error = ?10,
+			  probe_version = ?11, sample_aspect = ?12, color_transfer = ?13, rotation = ?14, frame_rate = ?15,
+			  field_order = ?16
 			WHERE id = ?1`,
 			id, nullStr(p.Container), nullFloat(p.DurationSec), nullInt64(p.Bitrate), nullStr(p.VideoCodec),
-			nullStr(p.VideoProfile), nullInt(p.Width), nullInt(p.Height), nullStr(p.PixFmt), nullStr(p.Error))
+			nullStr(p.VideoProfile), nullInt(p.Width), nullInt(p.Height), nullStr(p.PixFmt), nullStr(p.Error),
+			CurrentProbeVersion, nullStr(p.SampleAspect), nullStr(p.ColorTransfer), nullInt(p.Rotation), nullStr(p.FrameRate),
+			nullStr(p.FieldOrder))
 		if err != nil {
 			return uuid.Nil, fmt.Errorf("save probe: %w", err)
 		}
@@ -388,9 +401,11 @@ func (s *Store) SaveMedia(ctx context.Context, in SaveMediaInput) (uuid.UUID, er
 		}
 		for _, st := range p.Streams {
 			_, err := tx.ExecContext(ctx, `
-				INSERT INTO sc_streams (media_file_id, idx, kind, codec, language, title, channels, is_default, is_forced)
-				VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)`,
-				id, st.Index, st.Kind, st.Codec, st.Language, st.Title, st.Channels, st.IsDefault, st.IsForced)
+				INSERT INTO sc_streams (media_file_id, idx, kind, codec, language, title, channels, is_default, is_forced,
+				  profile, channel_layout, is_comment, is_visual_impaired)
+				VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)`,
+				id, st.Index, st.Kind, st.Codec, st.Language, st.Title, st.Channels, st.IsDefault, st.IsForced,
+				st.Profile, st.ChannelLayout, st.IsComment, st.IsVisualImpaired)
 			if err != nil {
 				return uuid.Nil, fmt.Errorf("save stream: %w", err)
 			}
