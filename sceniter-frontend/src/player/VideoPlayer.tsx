@@ -104,6 +104,7 @@ export function VideoPlayer({
   subtitle?: string
   /** Pozice, od které pokračovat (s). */
   startAt?: number
+  /** Odchod z přehrávače (tlačítko zpět, konec videa bez dalšího dílu). */
   onBack: () => void
   next?: NextUp
 }) {
@@ -652,6 +653,15 @@ export function VideoPlayer({
     [seek],
   )
 
+  // Odchod z přehrávače: celá obrazovka je na celém dokumentu, stránka, na
+  // kterou se vrací, by v ní jinak zůstala.
+  const leave = useCallback(() => {
+    const doc = document as WebkitDocument
+    if (doc.fullscreenElement) void doc.exitFullscreen?.().catch(() => undefined)
+    else if (doc.webkitFullscreenElement) doc.webkitExitFullscreen?.()
+    onBack()
+  }, [onBack])
+
   const toggleFullscreen = useCallback(() => {
     const doc = document as WebkitDocument
     if (doc.fullscreenElement || doc.webkitFullscreenElement) {
@@ -826,8 +836,12 @@ export function VideoPlayer({
         onEnded={() => {
           if (switchingRef.current) return
           setPaused(true)
-          void save({ completed: true })
+          const saved = save({ completed: true })
+          // Další díl se spustí po odpočtu; jinak přehrávání končí a vrací
+          // se, odkud bylo spuštěno – až po uložení, ať tam je titul už
+          // zhlédnutý.
           if (next) setCountdown(NEXT_COUNTDOWN)
+          else void saved.catch(() => undefined).finally(leave)
         }}
       >
         {offset > 0
@@ -887,7 +901,7 @@ export function VideoPlayer({
           chrome ? 'opacity-100' : 'opacity-0',
         )}
       >
-        <Button variant="ghost" size="icon-lg" onClick={onBack} className={cn(iconButton, live)} aria-label={t('video.player.back')}>
+        <Button variant="ghost" size="icon-lg" onClick={leave} className={cn(iconButton, live)} aria-label={t('video.player.back')}>
           <ArrowLeftIcon className="size-6" />
         </Button>
         <div className="order-last min-w-0 basis-full px-1 sm:order-none sm:basis-auto sm:flex-1 sm:px-0 sm:pt-1.5">
@@ -1094,7 +1108,7 @@ export function VideoPlayer({
             >
               {t('video.player.retry')}
             </Button>
-            <Button variant="outline" onClick={onBack} className="text-foreground">
+            <Button variant="outline" onClick={leave} className="text-foreground">
               {t('video.player.back')}
             </Button>
           </div>

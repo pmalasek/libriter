@@ -15,9 +15,18 @@ export function WatchPage() {
   const [params] = useSearchParams()
   const navigate = useNavigate()
   const fromStart = params.get('from') === '0'
+  // Zpět tam, odkud se přehrávání spustilo (domů, hledání, detail…). Další
+  // díly nahrazují adresu, takže i po nich vede zpět na výchozí stránku.
+  // Přehrávač otevřený přímo (odkaz, nová karta) nemá v aplikaci kam se
+  // vrátit – pak na detail filmu či seriálu.
+  const onBack = (fallback: string) => {
+    const idx = (window.history.state as { idx?: number } | null)?.idx ?? 0
+    if (idx > 0) void navigate(-1)
+    else void navigate(fallback, { replace: true })
+  }
 
-  if (kind === 'episode') return <WatchEpisode key={id} id={id} fromStart={fromStart} onBack={(to) => navigate(to)} />
-  return <WatchMovie key={id} id={id} fromStart={fromStart} onBack={(to) => navigate(to)} />
+  if (kind === 'episode') return <WatchEpisode key={id} id={id} fromStart={fromStart} onBack={onBack} />
+  return <WatchMovie key={id} id={id} fromStart={fromStart} onBack={onBack} />
 }
 
 /**
