@@ -32,6 +32,7 @@ var (
 // Audit akce Sceniteru.
 const (
 	AuditRescan    = "sceniter.scanner_rescan"
+	AuditReprobe   = "sceniter.scanner_reprobe"
 	AuditMatch     = "sceniter.match"
 	AuditUnmatch   = "sceniter.unmatch"
 	AuditEdit      = "sceniter.edit"
@@ -176,6 +177,8 @@ func (h *Handler) Routes(r chi.Router) {
 					r.Delete("/admin/libraries/{id}", h.DeleteLibrary)
 					r.Get("/admin/scanner", h.ScannerStatus)
 					r.Post("/admin/scanner/rescan", h.Rescan)
+					r.Post("/admin/scanner/reprobe", h.Reprobe)
+					r.Post("/admin/scanner/reprobe/cancel", h.CancelReprobe)
 					r.Post("/admin/metadata/match-all", h.MatchAll)
 					r.Get("/admin/metadata/match", h.MatchStatus)
 					r.Post("/admin/metadata/refresh-all", h.RefreshAll)

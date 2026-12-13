@@ -45,6 +45,7 @@ import {
   type ResourceHistory,
   type ResourcePeriod,
   type SceniterConfig,
+  type SceniterScannerStatus,
   type SceniterStats,
   type ShowIssue,
   type ShowSummary,
@@ -537,6 +538,27 @@ export function useClearOptimizationJobs() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: () => apiFetch<{ removed: number }>(`${BASE}/admin/optimization/jobs/clear`, { method: 'POST' }),
+    onSettled: () => qc.invalidateQueries({ queryKey: queryKeys.adminOptimization }),
+  })
+}
+
+/** Stav scanneru; během znovuprozkoumání se obnovuje průběžně. */
+export function useScannerStatus(enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.adminScanner,
+    queryFn: () => apiFetch<SceniterScannerStatus>(`${BASE}/admin/scanner`),
+    enabled,
+    refetchInterval: (query) => (query.state.data?.reprobe.running ? 3000 : false),
+  })
+}
+
+/** Spustí, nebo zastaví znovuprozkoumání souborů se staršími údaji. */
+export function useReprobe() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (cancel: boolean) =>
+      apiFetch<SceniterScannerStatus>(`${BASE}/admin/scanner/reprobe${cancel ? '/cancel' : ''}`, { method: 'POST' }),
+    onSuccess: (st) => qc.setQueryData(queryKeys.adminScanner, st),
     onSettled: () => qc.invalidateQueries({ queryKey: queryKeys.adminOptimization }),
   })
 }

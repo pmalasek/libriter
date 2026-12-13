@@ -628,6 +628,19 @@ export interface SceniterScannerStatus {
   last_error: string
   watcher_active: boolean
   ffprobe: boolean
+  /** Znovuprozkoumání souborů se staršími údaji z ffprobe. */
+  reprobe: SceniterReprobeStatus
+}
+
+/** Průběh znovuprozkoumání souborů se staršími údaji z ffprobe. */
+export interface SceniterReprobeStatus {
+  running: boolean
+  total: number
+  done: number
+  failed: number
+  cancelled: boolean
+  started_at?: string
+  finished_at?: string
 }
 
 export interface ResourceSample {

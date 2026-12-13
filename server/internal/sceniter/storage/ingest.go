@@ -304,6 +304,36 @@ func (s *Store) EnsureEpisode(ctx context.Context, k EpisodeKey) (uuid.UUID, err
 // CurrentProbeVersion je verze údajů, které Probe ukládá (viz migrace 016).
 const CurrentProbeVersion = 2
 
+// MediaNeedingReprobe vrátí cesty souborů se staršími údaji z ffprobe
+// (abecedně za cestou after), nejvýš limit.
+func (s *Store) MediaNeedingReprobe(ctx context.Context, after string, limit int) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT file_path FROM sc_media_files
+		WHERE COALESCE(probe_version, 0) < ?1 AND file_path > ?2
+		ORDER BY file_path LIMIT ?3`, CurrentProbeVersion, after, limit)
+	if err != nil {
+		return nil, fmt.Errorf("media needing reprobe: %w", err)
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// CountMediaNeedingReprobe spočítá soubory se staršími údaji z ffprobe.
+func (s *Store) CountMediaNeedingReprobe(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM sc_media_files WHERE COALESCE(probe_version, 0) < ?1`, CurrentProbeVersion).Scan(&n)
+	return n, err
+}
+
 // Probe je výsledek ffprobe pro soubor.
 type Probe struct {
 	Container    string

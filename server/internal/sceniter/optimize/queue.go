@@ -177,11 +177,11 @@ const (
 type Status struct {
 	Enabled bool `json:"enabled"`
 	// Days: okna podle dne v týdnu (0 = pondělí).
-	Days      []DayStatus `json:"days"`
-	Hold      string      `json:"hold"`
-	Current     *uuid.UUID `json:"current,omitempty"`
-	Suspended   bool       `json:"suspended"`
-	WaitingPlay []string   `json:"waiting_play"` // úlohy připravené k výměně, soubor se přehrává
+	Days        []DayStatus `json:"days"`
+	Hold        string      `json:"hold"`
+	Current     *uuid.UUID  `json:"current,omitempty"`
+	Suspended   bool        `json:"suspended"`
+	WaitingPlay []string    `json:"waiting_play"` // úlohy připravené k výměně, soubor se přehrává
 	// Bulk je poslední hromadná akce (nil = zatím žádná).
 	Bulk *BulkStatus `json:"bulk,omitempty"`
 }

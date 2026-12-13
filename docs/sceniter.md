@@ -322,7 +322,14 @@ jsou k ruční kontrole.
   vyhovující. Zaškrtnuté soubory nebo všechny podle filtru jde **zařadit do
   fronty**; uloží se plán, profil a priorita platné v tu chvíli. Soubory
   k ruční kontrole, bez potřeby převodu, už zařazené nebo v knihovně bez
-  zápisu se přeskočí (souhrn ukáže proč). Pohled **Podle seriálu** sečte
+  zápisu se přeskočí (souhrn ukáže proč). Soubor s úlohou ve frontě mezi
+  doporučeními není – seznam jen řekne, kolik jich ve frontě je, a odkáže
+  na ni; po zrušení nebo obnově se vrátí, pokud ho analýza dál doporučuje.
+  Soubory se staršími údaji z ffprobe (před `probe_version` 2) se po každé
+  kontrole knihovny samy na pozadí znovu prozkoumají – soubor po souboru,
+  s přestávkou během průchodu knihovnou; poznámka nad seznamem ukáže počet,
+  průběh a tlačítka **Prozkoumat teď** a **Zastavit** (ručně zastavené se
+  samo znovu nespustí). Pohled **Podle seriálu** sečte
   díly po seriálech (díly k převodu, ve frontě, velikost, minuty převodu,
   součet priorit); **Zařadit** zařadí celý seriál, kliknutí na název ukáže
   jeho díly.
@@ -472,6 +479,7 @@ Vše pod `/api/v1/sceniter`. Přehrávací cesty nesou streamovací token v adre
 | `GET\|POST /admin/libraries`, `PATCH\|DELETE /admin/libraries/{id}` | admin | Správa knihoven |
 | `GET /admin/libraries/candidates`, `PUT /admin/libraries/order` | admin | Volné složky `VIDEO_ROOT`, pořadí knihoven |
 | `GET /admin/scanner`, `POST /admin/scanner/rescan` | admin | Stav a spuštění průchodu |
+| `POST /admin/scanner/reprobe`, `POST /admin/scanner/reprobe/cancel` | admin | Znovuprozkoumání souborů se staršími údaji z ffprobe; průběh v `reprobe` stavu scanneru |
 | `POST /admin/metadata/match-all`, `GET /admin/metadata/match` | admin | Automatické párování, jeho průběh |
 | `POST /admin/metadata/refresh-all`, `GET /admin/metadata/refresh` | admin | Obnova metadat spárovaných titulů, její průběh |
 | `GET /admin/library/unmatched`, `GET /admin/stats` | admin | Nespárované tituly, statistiky |

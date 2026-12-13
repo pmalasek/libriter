@@ -22,6 +22,7 @@ export const queryKeys = {
   watchlist: ['sceniter', 'watchlist'] as const,
   playback: (mediaId: string, audio?: number) => ['sceniter', 'playback', mediaId, audio ?? null] as const,
   adminStats: ['sceniter', 'admin', 'stats'] as const,
+  adminScanner: ['sceniter', 'admin', 'scanner'] as const,
   adminResources: (period: string) => ['sceniter', 'admin', 'resources', period] as const,
   adminUnmatched: ['sceniter', 'admin', 'unmatched'] as const,
   adminUnmatchedList: (kind: string, attempted: boolean) =>

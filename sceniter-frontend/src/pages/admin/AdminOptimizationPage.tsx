@@ -1,7 +1,8 @@
-import { ListPlusIcon, Settings2Icon, SparklesIcon, XIcon } from 'lucide-react'
-import { useMemo, useState } from 'react'
+import { ListPlusIcon, RefreshCwIcon, Settings2Icon, SparklesIcon, XIcon } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
+import { useQueryClient } from '@tanstack/react-query'
 import { Link, useSearchParams } from 'react-router'
 import { toast } from 'sonner'
 import {
@@ -16,6 +17,7 @@ import {
   type OptimizeItem,
   type OptimizeShow,
   type OptimizeTrack,
+  queryKeys,
 } from 'sceniter-shared'
 import { EmptyState } from 'core-web/src/components/EmptyState'
 import { ErrorState } from 'core-web/src/components/ErrorState'
@@ -36,7 +38,14 @@ import { Input } from 'core-web/src/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from 'core-web/src/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'core-web/src/components/ui/table'
 import { cn } from 'core-web/src/lib/utils'
-import { useAdminLibraries, useEnqueueOptimization, useOptimization, useOptimizationShows } from '@/api/hooks'
+import {
+  useAdminLibraries,
+  useEnqueueOptimization,
+  useOptimization,
+  useOptimizationShows,
+  useReprobe,
+  useScannerStatus,
+} from '@/api/hooks'
 import { Pager, ScoreBadge } from './OptimizationParts'
 import { OptimizationOriginals, OptimizationQueue } from './OptimizationQueue'
 import { OptimizationProfilesDialog } from './OptimizationProfilesDialog'
@@ -289,6 +298,8 @@ function Suggestions() {
         onDone={() => setSelected(new Set())}
       />
 
+      {data.data && data.data.incomplete > 0 ? <IncompleteNote count={data.data.incomplete} /> : null}
+
       {!byShow && data.data && data.data.queued > 0 ? (
         <p className="text-sm text-muted-foreground">
           {t('video.admin.optimization.queuedNote', { count: data.data.queued })}{' '}
@@ -334,11 +345,6 @@ function Suggestions() {
         <EmptyState title={t('video.admin.optimization.empty')} icon={SparklesIcon} />
       ) : (
         <>
-          {data.data.incomplete > 0 ? (
-            <p className="text-sm text-muted-foreground">
-              {t('video.admin.optimization.incompleteNote', { count: data.data.incomplete })}
-            </p>
-          ) : null}
           <div className="rounded-xl border">
             <Table className="md:table-fixed [&_th]:whitespace-normal">
               <TableHeader className="max-md:hidden">
@@ -378,6 +384,59 @@ function Suggestions() {
             onPage={(p) => set('page', p === 1 ? undefined : String(p))}
           />
         </>
+      )}
+    </div>
+  )
+}
+
+/**
+ * Soubory se staršími údaji z ffprobe: znovuprozkoumání běží na pozadí po
+ * průchodu knihovnou; tady jde spustit hned, sledovat a zastavit.
+ */
+function IncompleteNote({ count }: { count: number }) {
+  const { t } = useTranslation()
+  const status = useScannerStatus()
+  const reprobe = useReprobe()
+  const st = status.data?.reprobe
+  // Po doběhnutí znovuprozkoumání načíst seznam znovu (nové údaje).
+  const qc = useQueryClient()
+  const wasRunning = useRef(false)
+  useEffect(() => {
+    if (wasRunning.current && !st?.running) void qc.invalidateQueries({ queryKey: queryKeys.adminOptimization })
+    wasRunning.current = !!st?.running
+  }, [st?.running, qc])
+  const run = (cancel: boolean) =>
+    reprobe.mutate(cancel, {
+      onSuccess: () => {
+        if (!cancel) toast.success(t('video.admin.optimization.reprobe.started'))
+      },
+      onError: (err) => toast.error(err.message),
+    })
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 text-sm text-muted-foreground">
+      <span>{t('video.admin.optimization.incompleteNote', { count })}</span>
+      {st?.running ? (
+        <>
+          <span className="inline-flex items-center gap-2">
+            <span className="h-1.5 w-32 overflow-hidden rounded-full bg-muted">
+              <span
+                className="block h-full rounded-full bg-primary transition-all"
+                style={{ width: `${st.total > 0 ? Math.round((st.done / st.total) * 100) : 0}%` }}
+              />
+            </span>
+            <span className="tabular-nums">
+              {t('video.admin.optimization.reprobe.progress', { done: st.done, total: st.total })}
+            </span>
+          </span>
+          <Button variant="outline" size="sm" disabled={reprobe.isPending} onClick={() => run(true)}>
+            {t('video.admin.optimization.reprobe.stop')}
+          </Button>
+        </>
+      ) : status.data?.ffprobe === false ? null : (
+        <Button variant="outline" size="sm" disabled={reprobe.isPending} onClick={() => run(false)}>
+          <RefreshCwIcon />
+          {t('video.admin.optimization.reprobe.start')}
+        </Button>
       )}
     </div>
   )

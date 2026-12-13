@@ -62,6 +62,8 @@ type Status struct {
 	LastError     string     `json:"last_error"`
 	WatcherActive bool       `json:"watcher_active"`
 	FFprobe       bool       `json:"ffprobe"`
+	// Reprobe: znovuprozkoumání souborů se staršími údaji z ffprobe.
+	Reprobe ReprobeStatus `json:"reprobe"`
 }
 
 // Scanner udržuje knihovnu v souladu s diskem.
@@ -85,6 +87,8 @@ type Scanner struct {
 	// queued: průchod vyžádaný během běžícího průchodu (změna knihoven) –
 	// spustí se hned po něm.
 	queued bool
+
+	reprobe reprober
 }
 
 // New vytvoří scanner. ffprobe se hledá v PATH; bez něj se soubory založí
@@ -156,8 +160,10 @@ func (s *Scanner) RescanSoon() {
 // Status vrátí snímek stavu.
 func (s *Scanner) Status() Status {
 	s.statusMu.Lock()
-	defer s.statusMu.Unlock()
-	return s.status
+	st := s.status
+	s.statusMu.Unlock()
+	st.Reprobe = s.ReprobeStatus()
+	return st
 }
 
 func (s *Scanner) begin(trigger string) bool {
@@ -185,7 +191,9 @@ func (s *Scanner) end() {
 	}
 	if queued && s.appCtx.Err() == nil && s.begin("libraries") {
 		go s.run(s.appCtx)
+		return
 	}
+	go s.reprobeAfterScan()
 }
 
 func (s *Scanner) count(added bool, err error) {
@@ -383,6 +391,11 @@ func (s *Scanner) process(ctx context.Context, abs string) (bool, error) {
 // processIn založí nebo aktualizuje jeden soubor knihovny. Vrací true
 // u nového souboru.
 func (s *Scanner) processIn(ctx context.Context, lib *model.Library, abs string) (bool, error) {
+	return s.processFile(ctx, lib, abs, false)
+}
+
+// processFile je processIn; reprobe = znovu prozkoumat i nezměněný soubor.
+func (s *Scanner) processFile(ctx context.Context, lib *model.Library, abs string, reprobe bool) (bool, error) {
 	// Jen běžný soubor nebo odkaz na něj uvnitř VIDEO_ROOT – odkaz ven by
 	// zpřístupnil cizí soubor, FIFO by zablokovalo ffprobe.
 	info, err := fsroot.Stat(s.root, abs)
@@ -395,7 +408,7 @@ func (s *Scanner) processIn(ctx context.Context, lib *model.Library, abs string)
 	if err != nil && !errors.Is(err, storage.ErrNotFound) {
 		return false, err
 	}
-	changed := existing == nil || !existing.Probed || existing.SizeBytes != info.Size() ||
+	changed := reprobe || existing == nil || !existing.Probed || existing.SizeBytes != info.Size() ||
 		!existing.ModTime.Equal(info.ModTime().UTC().Truncate(time.Second))
 
 	in := storage.SaveMediaInput{

@@ -717,6 +717,34 @@ func (h *Handler) Rescan(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusAccepted, h.Scanner.Status())
 }
 
+// POST /sceniter/admin/scanner/reprobe
+//
+// Spustí na pozadí znovuprozkoumání souborů se staršími údaji z ffprobe
+// (probíhá samo i po každém průchodu knihovnou). Průběh je ve stavu
+// scanneru (reprobe).
+func (h *Handler) Reprobe(w http.ResponseWriter, r *http.Request) {
+	switch err := h.Scanner.Reprobe(); {
+	case errors.Is(err, scanner.ErrReprobeRunning):
+		writeError(w, http.StatusConflict, "scanner.reprobe_running", "znovuprozkoumání už běží")
+		return
+	case errors.Is(err, scanner.ErrNoFFprobe):
+		writeError(w, http.StatusServiceUnavailable, "scanner.no_ffprobe", "na serveru chybí ffprobe")
+		return
+	case err != nil:
+		writeError(w, http.StatusInternalServerError, "common.load_failed", "chyba při načítání")
+		return
+	}
+	h.Audit.Record(r.Context(), userID(r), coreservice.AuditEvent{Action: AuditReprobe, TargetType: auditTargetLib})
+	writeJSON(w, http.StatusAccepted, h.Scanner.Status())
+}
+
+// POST /sceniter/admin/scanner/reprobe/cancel – zastaví znovuprozkoumání
+// po rozpracovaném souboru (do dalšího ručního spuštění se samo nespustí).
+func (h *Handler) CancelReprobe(w http.ResponseWriter, r *http.Request) {
+	h.Scanner.CancelReprobe()
+	writeJSON(w, http.StatusOK, h.Scanner.Status())
+}
+
 // POST /sceniter/admin/metadata/match-all – spustí automatické párování.
 func (h *Handler) MatchAll(w http.ResponseWriter, r *http.Request) {
 	if !h.Matcher.Enabled() {
