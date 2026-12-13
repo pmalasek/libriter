@@ -22,8 +22,8 @@ const (
 	// ActionOptional: převod je možný, ale nevyplatí se automaticky (HEVC
 	// v cílové velikosti hraje přímo všude kromě webu, H.264 by bylo větší).
 	ActionOptional Action = "optional"
-	// ActionReview: k ruční kontrole, do dávky nepatří (HDR, obrázkové
-	// titulky, 7.1/Atmos, chybějící údaje).
+	// ActionReview: k ruční kontrole, do dávky nepatří (obrázkové titulky,
+	// 7.1/Atmos/TrueHD, chybějící údaje z ffprobe).
 	ActionReview Action = "review"
 )
 
