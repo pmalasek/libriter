@@ -6,6 +6,7 @@ import {
   formatBytes,
   formatDateTime,
   formatDuration,
+  type OptimizeDayWindow,
   type OptimizeJob,
   type OptimizeJobAction,
   type OptimizeJobs,
@@ -172,11 +173,9 @@ export function OptimizationQueue() {
         <p className="font-medium">
           {status.enabled ? t('video.admin.optimization.queue.enabled') : t('video.admin.optimization.queue.disabled')}
         </p>
-        <QueueSettingsForm key={`${status.enabled}:${status.window_start}:${status.window_end}`} status={status} />
+        <QueueSettingsForm key={`${status.enabled}:${JSON.stringify(status.days)}`} status={status} />
         <p className="text-muted-foreground">
-          {status.window
-            ? t('video.admin.optimization.queue.window', { window: status.window })
-            : t('video.admin.optimization.queue.anytime')}
+          <TodayWindow days={status.days} />
           {status.enabled && status.hold && status.hold !== 'disabled'
             ? ` ${t(`video.admin.optimization.queue.holds.${status.hold}`, { defaultValue: '' })}`
             : ''}
@@ -214,7 +213,11 @@ export function OptimizationQueue() {
               time: formatDuration(summary.remaining_seconds),
               size: formatBytes(summary.source_size),
             })}
-            {summary.nights > 0 ? ` ${t('video.admin.optimization.queue.nights', { count: summary.nights })}` : ''}
+            {summary.finish_at
+              ? ` ${t('video.admin.optimization.queue.finishAt', { date: formatDateTime(summary.finish_at) })}`
+              : summary.no_days
+                ? ` ${t('video.admin.optimization.queue.noDays')}`
+                : ''}
             <span className="text-xs text-muted-foreground">
               {' '}
               {summary.speeds.measured
@@ -404,21 +407,48 @@ export function OptimizationQueue() {
   )
 }
 
-/** Zapnutí fronty a denní časové okno; platí hned, bez restartu. */
-function QueueSettingsForm({ status }: { status: OptimizeJobs['status'] }) {
+/** Index dne v týdnu s pondělím jako 0. */
+function weekdayIndex(d: Date): number {
+  return (d.getDay() + 6) % 7
+}
+
+/** Název dne v týdnu (0 = pondělí) v jazyce rozhraní. */
+function dayName(i: number, lang: string, style: 'long' | 'short' = 'long'): string {
+  // 14. 12. 2026 je pondělí.
+  return new Intl.DateTimeFormat(lang, { weekday: style }).format(new Date(2026, 11, 14 + i))
+}
+
+/** Dnešní okno převodů jednou větou. */
+function TodayWindow({ days }: { days: OptimizeDayWindow[] }) {
   const { t } = useTranslation()
+  const [today] = useState(() => weekdayIndex(new Date()))
+  if (days.length === 7 && days.every((d) => d.on && d.start === d.end)) return <>{t('video.admin.optimization.queue.anytime')}</>
+  const d = days[today]
+  if (!d?.on) return <>{t('video.admin.optimization.queue.todayOff')}</>
+  const window = d.start === d.end ? t('video.admin.optimization.queue.allDay').toLowerCase() : `${d.start}–${d.end}`
+  return <>{t('video.admin.optimization.queue.today', { window })}</>
+}
+
+const DEFAULT_DAY: OptimizeDayWindow = { on: true, start: '00:00', end: '06:00' }
+
+/** Zapnutí fronty a okna převodů po dnech v týdnu; platí hned, bez restartu. */
+function QueueSettingsForm({ status }: { status: OptimizeJobs['status'] }) {
+  const { t, i18n } = useTranslation()
   const save = useSaveOptimizationSettings()
   const [enabled, setEnabled] = useState(status.enabled)
-  const [start, setStart] = useState(status.window_start)
-  const [end, setEnd] = useState(status.window_end)
-  const dirty = enabled !== status.enabled || start !== status.window_start || end !== status.window_end
+  const [days, setDays] = useState<OptimizeDayWindow[]>(() =>
+    status.days.length === 7 ? status.days : Array.from({ length: 7 }, () => DEFAULT_DAY),
+  )
+  const dirty = enabled !== status.enabled || JSON.stringify(days) !== JSON.stringify(status.days)
+  const setDay = (i: number, patch: Partial<OptimizeDayWindow>) =>
+    setDays((prev) => prev.map((d, j) => (j === i ? { ...d, ...patch } : d)))
   return (
     <form
-      className="my-3 flex flex-wrap items-end gap-x-4 gap-y-2"
+      className="my-3 space-y-3"
       onSubmit={(e) => {
         e.preventDefault()
         save.mutate(
-          { enabled, window_start: start, window_end: end },
+          { enabled, days },
           {
             onSuccess: () => toast.success(t('video.admin.optimization.queue.settingsSaved')),
             onError: (err) => toast.error(err.message),
@@ -426,26 +456,72 @@ function QueueSettingsForm({ status }: { status: OptimizeJobs['status'] }) {
         )
       }}
     >
-      <div className="flex items-center gap-2 self-center">
+      <div className="flex items-center gap-2">
         <Switch id="opt-queue-enabled" checked={enabled} onCheckedChange={setEnabled} />
         <Label htmlFor="opt-queue-enabled">{t('video.admin.optimization.queue.enabledLabel')}</Label>
       </div>
-      <div className="grid gap-1">
-        <Label htmlFor="opt-window-start" className="text-xs text-muted-foreground">
-          {t('video.admin.optimization.queue.windowFrom')}
-        </Label>
-        <Input id="opt-window-start" type="time" className="w-32" value={start} required onChange={(e) => setStart(e.target.value)} />
+      <fieldset className="space-y-1.5">
+        <legend className="mb-1 text-xs font-medium text-muted-foreground">{t('video.admin.optimization.queue.schedule')}</legend>
+        {days.map((d, i) => {
+          const allDay = d.start === d.end
+          const name = dayName(i, i18n.language)
+          return (
+            <div key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1">
+              <label className="flex w-32 items-center gap-2">
+                <input
+                  type="checkbox"
+                  className="size-4 accent-primary"
+                  checked={d.on}
+                  onChange={(e) => setDay(i, { on: e.currentTarget.checked })}
+                />
+                <span className={cn('capitalize', !d.on && 'text-muted-foreground')}>{name}</span>
+              </label>
+              <Input
+                type="time"
+                className="h-8 w-28"
+                aria-label={`${name}: ${t('video.admin.optimization.queue.windowFrom')}`}
+                value={d.start}
+                required
+                disabled={!d.on || allDay}
+                onChange={(e) => setDay(i, { start: e.target.value })}
+              />
+              <span className="text-muted-foreground">–</span>
+              <Input
+                type="time"
+                className="h-8 w-28"
+                aria-label={`${name}: ${t('video.admin.optimization.queue.windowTo')}`}
+                value={d.end}
+                required
+                disabled={!d.on || allDay}
+                onChange={(e) => setDay(i, { end: e.target.value })}
+              />
+              <label className={cn('flex items-center gap-2 text-sm', !d.on && 'text-muted-foreground')}>
+                <input
+                  type="checkbox"
+                  className="size-4 accent-primary"
+                  checked={allDay}
+                  disabled={!d.on}
+                  onChange={(e) =>
+                    setDay(i, e.currentTarget.checked ? { start: '00:00', end: '00:00' } : { start: DEFAULT_DAY.start, end: DEFAULT_DAY.end })
+                  }
+                />
+                {t('video.admin.optimization.queue.allDay')}
+              </label>
+              {i === 0 ? (
+                <Button type="button" variant="ghost" size="sm" onClick={() => setDays((prev) => prev.map(() => ({ ...prev[0] })))}>
+                  {t('video.admin.optimization.queue.copyDay', { day: dayName(0, i18n.language) })}
+                </Button>
+              ) : null}
+            </div>
+          )
+        })}
+      </fieldset>
+      <div className="flex flex-wrap items-center gap-3">
+        <Button type="submit" size="sm" disabled={!dirty || save.isPending}>
+          {save.isPending ? t('common.saving') : t('common.save')}
+        </Button>
+        <p className="text-xs text-muted-foreground">{t('video.admin.optimization.queue.windowHint')}</p>
       </div>
-      <div className="grid gap-1">
-        <Label htmlFor="opt-window-end" className="text-xs text-muted-foreground">
-          {t('video.admin.optimization.queue.windowTo')}
-        </Label>
-        <Input id="opt-window-end" type="time" className="w-32" value={end} required onChange={(e) => setEnd(e.target.value)} />
-      </div>
-      <Button type="submit" size="sm" disabled={!dirty || save.isPending}>
-        {save.isPending ? t('common.saving') : t('common.save')}
-      </Button>
-      <p className="basis-full text-xs text-muted-foreground">{t('video.admin.optimization.queue.windowHint')}</p>
     </form>
   )
 }

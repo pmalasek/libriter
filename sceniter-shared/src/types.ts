@@ -978,11 +978,8 @@ export interface OptimizeJobs {
   per_page: number
   status: {
     enabled: boolean
-    /** "00:00-06:00"; prázdné = kdykoli */
-    window: string
-    /** "HH:MM" – pro formulář nastavení */
-    window_start: string
-    window_end: string
+    /** Okna podle dne v týdnu, od pondělí (7 položek). */
+    days: OptimizeDayWindow[]
     hold: OptimizeHold
     current?: string
     suspended: boolean
@@ -996,8 +993,10 @@ export interface OptimizeJobs {
     /** Úlohy, které převod ještě čeká (fronta, běžící, pozastavené). */
     pending: number
     remaining_seconds: number
-    /** Kolik časových oken to zabere; 0 = okno není (kdykoli). */
-    nights: number
+    /** Kdy podle rozvrhu fronta skončí (chybí = kdykoli, nebo žádný den). */
+    finish_at?: string
+    /** Rozvrh nemá žádný den k převodu. */
+    no_days?: boolean
     source_size: number
     /** Rychlosti v odhadu (násobek přehrávání); measured = změřené. */
     speeds: { encode: number; copy: number; measured: boolean }
@@ -1042,9 +1041,18 @@ export interface OptimizeJobsQuery {
 /** Rozvrh fronty z administrace (PUT /admin/optimization/settings). */
 export interface OptimizeQueueSettings {
   enabled: boolean
-  /** "HH:MM", místní čas serveru; stejné = kdykoli */
-  window_start: string
-  window_end: string
+  /** Sedm dní od pondělí. */
+  days: OptimizeDayWindow[]
+}
+
+/**
+ * Okno převodů jednoho dne: "HH:MM", místní čas serveru. Stejné od i do =
+ * celý den; konec před začátkem = přes půlnoc (patří ke dni začátku).
+ */
+export interface OptimizeDayWindow {
+  on: boolean
+  start: string
+  end: string
 }
 
 export interface OptimizeEnqueueResult {

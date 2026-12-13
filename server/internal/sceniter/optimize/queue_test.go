@@ -93,7 +93,7 @@ func TestQueueConvertsAndSwapsFile(t *testing.T) {
 	}
 	scn := scanner.New(root, store)
 	queue := optimize.NewRunner(optimize.QueueConfig{}, store, scn, nil)
-	queue.SetSchedule(optimize.Schedule{Enabled: true}) // kdykoli
+	queue.SetSchedule(optimize.Schedule{Enabled: true, Days: optimize.EveryDay(0, 0)}) // kdykoli
 	queue.Recover(ctx)
 	scn.Start(ctx, 0)
 
@@ -288,7 +288,7 @@ func TestForcedJobIgnoresWindowAndDisabledQueue(t *testing.T) {
 	// Okno za dvě hodiny – teď se nepřevádí.
 	now := time.Now()
 	m := now.Hour()*60 + now.Minute()
-	queue.SetSchedule(optimize.Schedule{Enabled: true, WindowStart: (m + 120) % 1440, WindowEnd: (m + 180) % 1440})
+	queue.SetSchedule(optimize.Schedule{Enabled: true, Days: optimize.EveryDay((m+120)%1440, (m+180)%1440)})
 	scn.Start(ctx, 0)
 	waitFor(t, 15*time.Second, "založení souborů", func() bool {
 		paths, _ := store.ListMediaPaths(ctx)
@@ -342,7 +342,7 @@ func TestForcedJobIgnoresWindowAndDisabledQueue(t *testing.T) {
 	}
 
 	// Zapnutí bez okna platí hned.
-	queue.SetSchedule(optimize.Schedule{Enabled: true})
+	queue.SetSchedule(optimize.Schedule{Enabled: true, Days: optimize.EveryDay(0, 0)})
 	waitDone("C")
 	if jobFor("C").Forced {
 		t.Error("nevynucená úloha má příznak forced")
@@ -521,5 +521,46 @@ func TestBulkDeleteOriginals(t *testing.T) {
 	waitFor(t, 5*time.Second, "pozastavení", func() bool { return !queue.BulkStatus().Running })
 	if st := queue.BulkStatus(); st.Skipped != 1 || st.Failed != 0 {
 		t.Fatalf("hotovou úlohu nejde pozastavit – má se přeskočit: %+v", st)
+	}
+}
+
+// Rozvrh po dnech: okno přes půlnoc patří ke dni začátku, vypnutý den
+// nepřevádí, celý den převádí kdykoli.
+func TestScheduleAllows(t *testing.T) {
+	s := optimize.Schedule{Enabled: true, Days: optimize.EveryDay(22*60, 6*60)}
+	s.Days[4] = optimize.DayWindow{On: false} // pátek nic
+	s.Days[5] = optimize.DayWindow{On: true}  // sobota celý den
+	s.Days[6] = optimize.DayWindow{On: true, Start: 8 * 60, End: 12 * 60}
+	at := func(day, h, m int) time.Time { // 2026-12-14 je pondělí
+		return time.Date(2026, 12, 14+day, h, m, 0, 0, time.Local)
+	}
+	cases := []struct {
+		day, h, m int
+		want      bool
+	}{
+		{0, 23, 0, true},  // pondělí večer
+		{0, 12, 0, false}, // pondělí poledne
+		{1, 5, 59, true},  // úterý ráno – pondělní okno přes půlnoc
+		{1, 6, 0, false},
+		{4, 23, 0, false}, // pátek vypnutý
+		{5, 3, 0, true},   // sobota celý den
+		{5, 15, 0, true},
+		{6, 3, 0, false}, // neděle: celý sobotní den nepřetéká
+		{6, 9, 0, true},
+		{6, 13, 0, false},
+	}
+	for _, c := range cases {
+		if got := s.Allows(at(c.day, c.h, c.m)); got != c.want {
+			t.Errorf("den %d %02d:%02d: %v, čekáno %v", c.day, c.h, c.m, got, c.want)
+		}
+	}
+	// Od pátku 22:00 (pátek vypnutý): sobota dá 24 h, zbylé 2 h neděle
+	// od 8:00 – konec v neděli v 10:00.
+	end, ok := s.AvailableUntil(at(4, 22, 0), 26*3600)
+	if !ok || !end.Equal(at(6, 10, 0)) {
+		t.Errorf("konec %v %v", end, ok)
+	}
+	if _, ok := (optimize.Schedule{}).AvailableUntil(at(0, 0, 0), 60); ok {
+		t.Error("prázdný rozvrh nemá nikdy skončit")
 	}
 }

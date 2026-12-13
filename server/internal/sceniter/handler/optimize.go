@@ -232,8 +232,8 @@ func (h *Handler) OptimizationJobAction(w http.ResponseWriter, r *http.Request) 
 
 // PUT /sceniter/admin/optimization/settings  (admin)
 //
-// {enabled, window_start: "HH:MM", window_end: "HH:MM"} – zapnutí fronty
-// převodů a časové okno. Platí hned, bez restartu.
+// {enabled, days: [{on, start: "HH:MM", end: "HH:MM"} ×7, od pondělí]} –
+// zapnutí fronty převodů a okna podle dne v týdnu. Platí hned, bez restartu.
 func (h *Handler) SaveOptimizationSettings(w http.ResponseWriter, r *http.Request) {
 	var req service.QueueSettings
 	if err := readJSON(r, &req); err != nil {
@@ -246,7 +246,7 @@ func (h *Handler) SaveOptimizationSettings(w http.ResponseWriter, r *http.Reques
 	}
 	h.Audit.Record(r.Context(), userID(r), coreservice.AuditEvent{Action: AuditOptimizeQueue,
 		TargetType: auditTargetJob, TargetID: "queue", Details: out})
-	slog.Info("sceniter: nastavení fronty převodů", "zapnuta", out.Enabled, "od", out.WindowStart, "do", out.WindowEnd)
+	slog.Info("sceniter: nastavení fronty převodů", "zapnuta", out.Enabled, "dny", out.Days)
 	writeJSON(w, http.StatusOK, out)
 }
 

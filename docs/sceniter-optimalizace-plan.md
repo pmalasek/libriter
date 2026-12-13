@@ -2,7 +2,7 @@
 
 Stav k 13. 12. 2026 – etapy 1–5 jsou v kódu (popis provozu
 v [sceniter.md](sceniter.md#optimalizace-knihovny)). Fronta převodů je po
-nasazení vypnutá a zapne se v administraci (zapnutí a časové okno už nejsou
+nasazení vypnutá a zapne se v administraci (zapnutí a rozvrh po dnech už nejsou
 v `.env`) až po ověření zvuku 5.1 na skutečných TV a pilotu na kopiích.
 Nezaškrtnuté body níže zbývají.
 
@@ -198,7 +198,7 @@ navrhovat znovu stejný převod ani přidat duplicitní stopy.
   dokončení, velikosti a chyby. Po restartu rozpracovaný výstup znovu ověřit
   nebo vytvořit od začátku.
 - [x] Navržený výchozí provoz je jedna úloha s nízkou prioritou v okně
-  00:00–06:00 místního času (okno a zapnutí v administraci; vynucená úloha
+  00:00–06:00 místního času (rozvrh po dnech a zapnutí v administraci; vynucená úloha
   běží kdykoli). Živé přehrávání má přednost. Při vysoké zátěži
   nebo potřebě živého převodu pozastavit dávku. U knihoven bez zápisu
   ponechat jen analýzu.

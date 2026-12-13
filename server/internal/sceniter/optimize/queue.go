@@ -42,35 +42,99 @@ type Schedule struct {
 	// Enabled: fronta převádí a vyměňuje soubory. Vypnutá jen přijímá úlohy
 	// (vynucené úlohy převede i tak).
 	Enabled bool
-	// WindowStart a WindowEnd (minuty od půlnoci, místní čas) ohraničují
-	// okno převodů; stejné hodnoty = kdykoli.
-	WindowStart, WindowEnd int
+	// Days jsou okna převodů podle dne v týdnu, 0 = pondělí.
+	Days [7]DayWindow
 }
 
-// DefaultSchedule: vypnutá fronta, okno 00:00–06:00.
-func DefaultSchedule() Schedule { return Schedule{WindowStart: 0, WindowEnd: 6 * 60} }
+// DayWindow je okno převodů jednoho dne v týdnu (místní čas).
+type DayWindow struct {
+	// On: ten den se převádí.
+	On bool
+	// Start a End jsou minuty od půlnoci; stejné = celý den. Konec před
+	// začátkem = okno přes půlnoc, které patří ke dni svého začátku.
+	Start, End int
+}
+
+// EveryDay vrátí stejné okno pro všech sedm dní.
+func EveryDay(start, end int) [7]DayWindow {
+	var d [7]DayWindow
+	for i := range d {
+		d[i] = DayWindow{On: true, Start: start, End: end}
+	}
+	return d
+}
+
+// DefaultSchedule: vypnutá fronta, každý den 00:00–06:00.
+func DefaultSchedule() Schedule { return Schedule{Days: EveryDay(0, 6*60)} }
+
+// weekday vrátí den v týdnu s pondělím jako 0.
+func weekday(t time.Time) int { return (int(t.Weekday()) + 6) % 7 }
+
+// Allows řekne, jestli rozvrh v čase t dovoluje převádět: okno dne t, nebo
+// okno předchozího dne, které přechází přes půlnoc.
+func (s Schedule) Allows(t time.Time) bool {
+	m := t.Hour()*60 + t.Minute()
+	d := s.Days[weekday(t)]
+	if d.On {
+		switch {
+		case d.Start == d.End:
+			return true
+		case d.Start < d.End:
+			if m >= d.Start && m < d.End {
+				return true
+			}
+		default:
+			if m >= d.Start {
+				return true
+			}
+		}
+	}
+	y := s.Days[(weekday(t)+6)%7]
+	return y.On && y.Start > y.End && m < y.End
+}
+
+// Never: žádný den se nepřevádí.
+func (s Schedule) Never() bool {
+	for _, d := range s.Days {
+		if d.On {
+			return false
+		}
+	}
+	return true
+}
+
+// Anytime: každý den celý den.
+func (s Schedule) Anytime() bool {
+	for _, d := range s.Days {
+		if !d.On || d.Start != d.End {
+			return false
+		}
+	}
+	return true
+}
+
+// AvailableUntil spočítá, kdy rozvrh od času from poskytne seconds sekund
+// převodu (krok 5 minut, nejvýš rok dopředu). ok = false, když to nestihne.
+func (s Schedule) AvailableUntil(from time.Time, seconds float64) (time.Time, bool) {
+	const step = 5 * time.Minute
+	t := from
+	left := seconds
+	for end := from.AddDate(1, 0, 0); t.Before(end); t = t.Add(step) {
+		if left <= 0 {
+			return t, true
+		}
+		if s.Allows(t) {
+			left -= step.Seconds()
+		}
+	}
+	return time.Time{}, false
+}
 
 // FormatClock zapíše minuty od půlnoci jako HH:MM.
 func FormatClock(m int) string { return fmt.Sprintf("%02d:%02d", m/60, m%60) }
 
-// ParseWindow přečte okno "HH:MM-HH:MM"; prázdné = kdykoli.
-func ParseWindow(s string) (start, end int, err error) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return 0, 0, nil
-	}
-	a, b, ok := strings.Cut(s, "-")
-	if !ok {
-		return 0, 0, fmt.Errorf("okno %q není ve tvaru HH:MM-HH:MM", s)
-	}
-	if start, err = parseClock(a); err != nil {
-		return 0, 0, err
-	}
-	if end, err = parseClock(b); err != nil {
-		return 0, 0, err
-	}
-	return start, end, nil
-}
+// ParseClock přečte čas "HH:MM" (0:00–24:00) jako minuty od půlnoci.
+func ParseClock(s string) (int, error) { return parseClock(s) }
 
 func parseClock(s string) (int, error) {
 	h, m, ok := strings.Cut(strings.TrimSpace(s), ":")
@@ -80,18 +144,6 @@ func parseClock(s string) (int, error) {
 		return 0, fmt.Errorf("čas %q není ve tvaru HH:MM", s)
 	}
 	return hh*60 + mm, nil
-}
-
-// inWindow řekne, jestli je čas t v okně [start, end) (přes půlnoc i).
-func inWindow(t time.Time, start, end int) bool {
-	if start == end {
-		return true
-	}
-	m := t.Hour()*60 + t.Minute()
-	if start < end {
-		return m >= start && m < end
-	}
-	return m >= start || m < end
 }
 
 // Files je práce se soubory knihovny (scanner.Scanner).
@@ -114,7 +166,7 @@ type Streams interface {
 // Důvody, proč fronta stojí (Status.Hold).
 const (
 	HoldDisabled = "disabled"  // fronta vypnutá v administraci
-	HoldWindow   = "window"    // mimo noční okno
+	HoldWindow   = "window"    // mimo okno převodů
 	HoldLive     = "live"      // běží živý převod obrazu
 	HoldLoad     = "load"      // vysoká zátěž
 	HoldNoFFmpeg = "no_ffmpeg" // server nemá ffmpeg
@@ -123,11 +175,10 @@ const (
 
 // Status je stav fronty pro administraci.
 type Status struct {
-	Enabled     bool       `json:"enabled"`
-	Window      string     `json:"window"`
-	WindowStart string     `json:"window_start"`
-	WindowEnd   string     `json:"window_end"`
-	Hold        string     `json:"hold"`
+	Enabled bool `json:"enabled"`
+	// Days: okna podle dne v týdnu (0 = pondělí).
+	Days      []DayStatus `json:"days"`
+	Hold      string      `json:"hold"`
 	Current     *uuid.UUID `json:"current,omitempty"`
 	Suspended   bool       `json:"suspended"`
 	WaitingPlay []string   `json:"waiting_play"` // úlohy připravené k výměně, soubor se přehrává
@@ -298,8 +349,7 @@ func (r *Runner) Start(ctx context.Context) {
 func (r *Runner) Status() Status {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	st := Status{Enabled: r.sched.Enabled, Window: formatWindow(r.sched.WindowStart, r.sched.WindowEnd),
-		WindowStart: FormatClock(r.sched.WindowStart), WindowEnd: FormatClock(r.sched.WindowEnd), Hold: r.hold,
+	st := Status{Enabled: r.sched.Enabled, Days: r.sched.DayStatus(), Hold: r.hold,
 		WaitingPlay: append([]string{}, r.waiting...)}
 	if r.cur != nil {
 		id := r.cur.job
@@ -311,11 +361,20 @@ func (r *Runner) Status() Status {
 	return st
 }
 
-func formatWindow(start, end int) string {
-	if start == end {
-		return ""
+// DayStatus je okno jednoho dne pro administraci.
+type DayStatus struct {
+	On    bool   `json:"on"`
+	Start string `json:"start"` // "HH:MM"
+	End   string `json:"end"`
+}
+
+// DayStatus vrátí okna dnů ve tvaru pro administraci.
+func (s Schedule) DayStatus() []DayStatus {
+	out := make([]DayStatus, len(s.Days))
+	for i, d := range s.Days {
+		out[i] = DayStatus{On: d.On, Start: FormatClock(d.Start), End: FormatClock(d.End)}
 	}
-	return FormatClock(start) + "-" + FormatClock(end)
+	return out
 }
 
 // holdReason řekne, proč teď převádět nelze (HoldNone = lze). Vynucená
@@ -326,7 +385,7 @@ func (r *Runner) holdReason(sched Schedule, forced bool) string {
 		return HoldNoFFmpeg
 	case !forced && !sched.Enabled:
 		return HoldDisabled
-	case !forced && !inWindow(r.now(), sched.WindowStart, sched.WindowEnd):
+	case !forced && !sched.Allows(r.now()):
 		return HoldWindow
 	case r.streams != nil && r.streams.LiveTranscodes() > 0:
 		return HoldLive

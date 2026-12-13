@@ -175,9 +175,9 @@ func TestEnqueueBatchesAndScores(t *testing.T) {
 	if jobs.Summary.Pending != 800 || jobs.Summary.RemainingSeconds <= 0 {
 		t.Fatalf("souhrn %+v", jobs.Summary)
 	}
-	// Výchozí okno 00:00–06:00: odhad v nocích.
-	if jobs.Summary.Nights < 1 {
-		t.Fatalf("noci %d", jobs.Summary.Nights)
+	// Výchozí okno 00:00–06:00: konec podle rozvrhu dnů.
+	if jobs.Summary.FinishAt == nil || !jobs.Summary.FinishAt.After(time.Now()) {
+		t.Fatalf("konec fronty %v", jobs.Summary.FinishAt)
 	}
 	// Druhá stránka navazuje.
 	next, err := o.Jobs(ctx, JobsQuery{States: []string{"queued"}, PerPage: 10, Page: 2})

@@ -41,7 +41,7 @@ Všechny proměnné:
 | `OPTIMIZE_THREADS` | `0` | Vlákna x264 pro frontu; `0` = automaticky. |
 | `OPTIMIZE_MAX_LOAD` | `0` | Pozastavit frontu při zátěži (load average na jádro) nad touto hodnotou; `0` = nehlídat. |
 
-Zapnutí fronty převodů a její časové okno se nastavují v administraci
+Zapnutí fronty převodů a její rozvrh po dnech se nastavují v administraci
 (**Optimalizace → Fronta převodů**), ne v `.env`; viz
 [Fronta převodů](#fronta-převodů). Dřívější `OPTIMIZE_ENABLED`
 a `OPTIMIZE_WINDOW` server ignoruje a při startu na ně upozorní.
@@ -326,9 +326,9 @@ jsou k ruční kontrole.
   díly po seriálech (díly k převodu, ve frontě, velikost, minuty převodu,
   součet priorit); **Zařadit** zařadí celý seriál, kliknutí na název ukáže
   jeho díly.
-- **Fronta převodů** – nastavení fronty (zapnutí a časové okno), stav (proč
-  stojí), počty podle stavu a odhad: kolik souborů čeká, jak dlouho převod
-  zabere a kolik nocí v okně. Úlohy po stránkách s filtrem stavu
+- **Fronta převodů** – nastavení fronty (zapnutí a rozvrh po dnech), stav
+  (proč stojí), počty podle stavu a odhad: kolik souborů čeká, jak dlouho
+  převod zabere a kdy podle rozvrhu skončí. Úlohy po stránkách s filtrem stavu
   a hledáním, s prioritou, odhadem doby, postupem, rychlostí a chybou. Akce
   spustit hned, pozastavit, pokračovat, zrušit, zkusit znovu, obnovit
   originál – u jedné úlohy i hromadně. **Vyčistit dokončené** smaže z fronty
@@ -353,11 +353,15 @@ Změna profilu nic nespustí, platí pro soubory zařazené později.
 ### Fronta převodů
 
 Fronta (`sc_optimize_jobs`) převádí jeden soubor najednou s nízkou prioritou.
-**Zapnutí a denní časové okno** (od–do, místní čas serveru, může přes
-půlnoc; stejné časy = kdykoli) se nastavují nahoře v pohledu Fronta
-převodů a platí hned, bez restartu. Ukládají se do společné tabulky
-`settings` pod klíčem `sceniter.optimize_queue`; bez záznamu platí vypnuto
-a 00:00–06:00. Vypnutá fronta úlohy přijme, ale nespustí.
+**Zapnutí a rozvrh po dnech v týdnu** se nastavují nahoře v pohledu
+Fronta převodů a platí hned, bez restartu. Každý den jde vypnout, nebo mu
+dát okno od–do (místní čas serveru) či **Celý den** – třeba všední dny
+v noci a víkend celý. Okno přes půlnoc patří ke dni, kdy začíná (pátek
+22:00–06:00 převádí i v sobotu do 6:00); stejné časy od i do = celý den.
+**Všem dnům jako pondělí** zkopíruje první řádek. Rozvrh se ukládá do
+společné tabulky `settings` pod klíčem `sceniter.optimize_queue`; bez
+záznamu platí vypnuto a každý den 00:00–06:00. Dříve uložené jedno okno se
+načte pro všechny dny. Vypnutá fronta úlohy přijme, ale nespustí.
 
 FFmpeg se pozastaví (SIGSTOP) mimo okno, při vypnutí fronty, při živém plném
 převodu pro přehrávání nebo při zátěži nad `OPTIMIZE_MAX_LOAD`. Rozběhnutý
@@ -420,7 +424,8 @@ a ve frontě, v popisku rozpad):
 Rychlé výhry (přebalení nebo zvuk často převáděného titulu) tak jdou první,
 úspora místa nakonec. Priorita a odhad doby se uloží při zařazení a fronta je
 každých 30 minut přepočítá podle aktuálních statistik (plán úlohy zůstává).
-Stejné odhady dávají souhrn fronty „čeká N souborů, převod ~X, ~M nocí“.
+Stejné odhady dávají souhrn fronty „čeká N souborů, převod ~X“ a podle
+rozvrhu dnů i odhad, kdy bude hotovo.
 
 Výkon pro velké knihovny: analýza celé knihovny se drží v paměti (pro každý
 cíl) a zneplatní ji změna knihovny, uložení profilu nebo výměna či obnova
@@ -478,7 +483,7 @@ Vše pod `/api/v1/sceniter`. Přehrávací cesty nesou streamovací token v adre
 | `GET\|PUT /admin/optimization/profiles` | admin | Profily převodu; `PUT {kind, library_id?, show_id?, profile}`, `profile: null` přepis smaže |
 | `GET /admin/optimization/shows?<filtry>&page=` | admin | Doporučení po seriálech (díly, k převodu, ve frontě, velikost, priorita) |
 | `GET /admin/optimization/jobs?state=&q=&page=&per_page=`, `POST /admin/optimization/jobs?<filtry>` `{media_ids, all}` | admin | Stránka fronty bez plánů, stav (`status`, i `bulk`), počty, odhad (`summary`) a `clearable`; zařazení vybraných nebo všech podle filtru (503 = fronta není k dispozici) |
-| `PUT /admin/optimization/settings` `{enabled, window_start, window_end}` | admin | Zapnutí fronty a časové okno (`HH:MM`); platí hned |
+| `PUT /admin/optimization/settings` `{enabled, days: [{on, start, end}] ×7}` | admin | Zapnutí fronty a okna po dnech od pondělí (`HH:MM`); platí hned |
 | `POST /admin/optimization/jobs/bulk` `{action, job_ids}` nebo `{action, filter: {state, q, originals}}` | admin | Hromadná akce na pozadí → 202 `{total}`; průběh ve `status.bulk`; 409 = jiná dávka běží |
 | `POST /admin/optimization/jobs/bulk/cancel` | admin | Zastaví hromadnou akci po rozpracované položce |
 | `POST /admin/optimization/jobs/{id}/{pause\|resume\|cancel\|retry\|force\|restore\|delete_original}` | admin | Akce nad úlohou (409 = v tomto stavu nejde) |

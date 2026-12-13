@@ -52,21 +52,40 @@ type SettingsStore interface {
 // QueueSettings je rozvrh fronty, jak ho nastavuje administrace.
 type QueueSettings struct {
 	Enabled bool `json:"enabled"`
-	// WindowStart a WindowEnd jsou "HH:MM" (místní čas); stejné = kdykoli.
-	WindowStart string `json:"window_start"`
-	WindowEnd   string `json:"window_end"`
+	// Days: sedm dní od pondělí; čas "HH:MM" (místní), stejný od i do =
+	// celý den, konec před začátkem = přes půlnoc.
+	Days []optimize.DayStatus `json:"days"`
+	// WindowStart a WindowEnd jsou starší tvar (jedno okno pro všechny
+	// dny); čtou se jen z dříve uloženého nastavení.
+	WindowStart string `json:"window_start,omitempty"`
+	WindowEnd   string `json:"window_end,omitempty"`
 }
 
 // Schedule ověří nastavení a převede ho na rozvrh fronty.
 func (s QueueSettings) Schedule() (optimize.Schedule, error) {
-	if strings.TrimSpace(s.WindowStart) == "" || strings.TrimSpace(s.WindowEnd) == "" {
-		return optimize.Schedule{}, fmt.Errorf("%w: zadejte začátek i konec okna", ErrInvalid)
+	days := s.Days
+	if len(days) == 0 && s.WindowStart != "" {
+		days = make([]optimize.DayStatus, 7)
+		for i := range days {
+			days[i] = optimize.DayStatus{On: true, Start: s.WindowStart, End: s.WindowEnd}
+		}
 	}
-	start, end, err := optimize.ParseWindow(s.WindowStart + "-" + s.WindowEnd)
-	if err != nil {
-		return optimize.Schedule{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+	if len(days) != 7 {
+		return optimize.Schedule{}, fmt.Errorf("%w: rozvrh musí mít sedm dní", ErrInvalid)
 	}
-	return optimize.Schedule{Enabled: s.Enabled, WindowStart: start % (24 * 60), WindowEnd: end % (24 * 60)}, nil
+	out := optimize.Schedule{Enabled: s.Enabled}
+	for i, d := range days {
+		start, err := optimize.ParseClock(d.Start)
+		if err != nil {
+			return optimize.Schedule{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		end, err := optimize.ParseClock(d.End)
+		if err != nil {
+			return optimize.Schedule{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+		}
+		out.Days[i] = optimize.DayWindow{On: d.On, Start: start % (24 * 60), End: end % (24 * 60)}
+	}
+	return out, nil
 }
 
 // LoadQueueSchedule načte uložený rozvrh; bez záznamu výchozí (vypnuto,
@@ -95,8 +114,7 @@ func (o *Optimization) SaveQueueSettings(ctx context.Context, in QueueSettings) 
 	if err != nil {
 		return QueueSettings{}, err
 	}
-	out := QueueSettings{Enabled: sched.Enabled, WindowStart: optimize.FormatClock(sched.WindowStart),
-		WindowEnd: optimize.FormatClock(sched.WindowEnd)}
+	out := QueueSettings{Enabled: sched.Enabled, Days: sched.DayStatus()}
 	raw, err := json.Marshal(out)
 	if err != nil {
 		return QueueSettings{}, err
@@ -230,8 +248,11 @@ type QueueSummary struct {
 	Pending int `json:"pending"`
 	// RemainingSeconds: odhad doby převodu všech čekajících úloh.
 	RemainingSeconds float64 `json:"remaining_seconds"`
-	// Nights: kolik časových oken to zabere (0 = okno není, převádí se kdykoli).
-	Nights int `json:"nights"`
+	// FinishAt: kdy podle rozvrhu dnů fronta skončí (nil = převádí se
+	// kdykoli, nebo rozvrh nemá žádný den).
+	FinishAt *time.Time `json:"finish_at,omitempty"`
+	// NoDays: rozvrh nemá žádný den k převodu.
+	NoDays bool `json:"no_days,omitempty"`
 	// SourceSize: velikost čekajících souborů.
 	SourceSize int64 `json:"source_size"`
 	// Speeds: rychlosti použité v odhadu (změřené, nebo výchozí).
@@ -286,9 +307,13 @@ func (o *Optimization) summary(ctx context.Context) (QueueSummary, error) {
 	}
 	out := QueueSummary{Pending: e.Pending, RemainingSeconds: math.Round(e.Seconds), SourceSize: e.SourceSize,
 		Speeds: o.speeds(ctx)}
-	if s := o.queue.Schedule(); s.WindowStart != s.WindowEnd {
-		window := (s.WindowEnd - s.WindowStart + 24*60) % (24 * 60)
-		out.Nights = int(math.Ceil(out.RemainingSeconds / float64(window*60)))
+	switch s := o.queue.Schedule(); {
+	case s.Never():
+		out.NoDays = true
+	case !s.Anytime() && out.RemainingSeconds > 0:
+		if at, ok := s.AvailableUntil(time.Now(), out.RemainingSeconds); ok {
+			out.FinishAt = &at
+		}
 	}
 	return out, nil
 }
