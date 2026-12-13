@@ -193,14 +193,9 @@ type OptimizeItem struct {
 	Version string `json:"version"`
 	// Score je priorita převodu (přínos / cena) s rozpadem.
 	Score optimize.Score `json:"score"`
-	// Job je rozpracovaná úloha převodu souboru.
-	Job *JobBrief `json:"job,omitempty"`
 
 	interest optimize.Interest
 }
-
-// JobBrief je stav rozpracované úlohy u souboru v seznamu.
-type JobBrief = storage.JobBrief
 
 // OptimizeQuery jsou filtry seznamu. Prázdná hodnota = bez omezení.
 type OptimizeQuery struct {
@@ -245,6 +240,9 @@ type OptimizeList struct {
 	UsageDays  int            `json:"usage_days"`
 	Clients    []string       `json:"clients"`
 	Incomplete int            `json:"incomplete"`
+	// Queued: soubory odpovídající filtru, které už mají úlohu ve frontě
+	// (v seznamu nejsou).
+	Queued int `json:"queued"`
 }
 
 // MediaVersion je otisk verze souboru: velikost a čas změny.
@@ -347,7 +345,7 @@ func (o *Optimization) List(ctx context.Context, q OptimizeQuery) (*OptimizeList
 	if q.Goal != "" && q.Goal != optimize.GoalCompat && q.Goal != optimize.GoalSpace && q.Goal != optimize.GoalBoth {
 		return nil, fmt.Errorf("%w: neznámý cíl %q", ErrInvalid, q.Goal)
 	}
-	all, err := o.Analyze(ctx, q)
+	all, queued, err := o.recommendable(ctx, q)
 	if err != nil {
 		return nil, err
 	}
@@ -374,19 +372,32 @@ func (o *Optimization) List(ctx context.Context, q OptimizeQuery) (*OptimizeList
 	perPage, page := pageOf(q.Page, q.PerPage)
 	from := min((page-1)*perPage, len(items))
 	to := min(from+perPage, len(items))
-	ids := make([]uuid.UUID, 0, to-from)
-	for i := from; i < to; i++ {
-		ids = append(ids, items[i].MediaID)
-	}
-	jobs, err := o.store.ActiveJobsFor(ctx, ids)
+	return &OptimizeList{Items: items[from:to], Total: len(items), Page: page, PerPage: perPage, Counts: counts,
+		UsageDays: OptimizeUsageDays, Clients: optimize.ClientKeys(), Incomplete: incomplete, Queued: queued}, nil
+}
+
+// recommendable vrátí analyzované soubory bez těch, které už mají úlohu ve
+// frontě, a počet takových, které odpovídají filtru.
+func (o *Optimization) recommendable(ctx context.Context, q OptimizeQuery) ([]OptimizeItem, int, error) {
+	all, err := o.Analyze(ctx, q)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	for i := from; i < to; i++ {
-		if j, ok := jobs[items[i].MediaID]; ok {
-			items[i].Job = &j
+	active, err := o.store.ActiveJobMediaIDs(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(active) == 0 {
+		return all, 0, nil
+	}
+	out := all[:0:0]
+	queued := 0
+	for _, it := range all {
+		if !active[it.MediaID] {
+			out = append(out, it)
+		} else if q.matches(it) && q.matchesAction(it) {
+			queued++
 		}
 	}
-	return &OptimizeList{Items: items[from:to], Total: len(items), Page: page, PerPage: perPage, Counts: counts,
-		UsageDays: OptimizeUsageDays, Clients: optimize.ClientKeys(), Incomplete: incomplete}, nil
+	return out, queued, nil
 }

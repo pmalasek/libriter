@@ -79,7 +79,7 @@ const stateTone: Record<OptimizeJobState, string> = {
 }
 
 /** Štítek stavu úlohy (i v seznamu doporučení). */
-export function JobStateBadge({ state, progress }: { state: OptimizeJobState; progress?: number }) {
+function JobStateBadge({ state, progress }: { state: OptimizeJobState; progress?: number }) {
   const { t } = useTranslation()
   return (
     <span className={cn('inline-flex items-center rounded-md px-2 py-0.5 text-xs font-medium', stateTone[state])}>
@@ -299,7 +299,7 @@ export function OptimizationQueue() {
         <EmptyState title={t('video.admin.optimization.queue.empty')} icon={ListChecksIcon} />
       ) : (
         <div className="rounded-xl border">
-          <Table>
+          <Table className="md:table-fixed [&_td]:whitespace-normal [&_th]:whitespace-normal">
             <TableHeader>
               <TableRow>
                 <TableHead className="w-10">
@@ -313,10 +313,10 @@ export function OptimizationQueue() {
                     }
                   />
                 </TableHead>
-                <TableHead className="min-w-64">{t('video.admin.optimization.columns.title')}</TableHead>
-                <TableHead className="min-w-40">{t('video.admin.optimization.queue.state')}</TableHead>
-                <TableHead className="w-40 text-right">{t('video.admin.optimization.queue.size')}</TableHead>
-                <TableHead className="w-44 text-right">{t('video.admin.optimization.queue.actions')}</TableHead>
+                <TableHead>{t('video.admin.optimization.columns.title')}</TableHead>
+                <TableHead className="w-[26%]">{t('video.admin.optimization.queue.state')}</TableHead>
+                <TableHead className="w-28 text-right">{t('video.admin.optimization.queue.size')}</TableHead>
+                <TableHead className="w-[22%] text-right">{t('video.admin.optimization.queue.actions')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -591,7 +591,7 @@ export function OptimizationOriginals() {
         <EmptyState title={t('video.admin.optimization.originals.empty')} icon={ArchiveRestoreIcon} />
       ) : (
         <div className="rounded-xl border">
-          <Table>
+          <Table className="md:table-fixed [&_td]:whitespace-normal [&_th]:whitespace-normal">
             <TableHeader>
               <TableRow>
                 <TableHead className="w-10">
@@ -603,10 +603,10 @@ export function OptimizationOriginals() {
                     onChange={(e) => setSelection(toggleIds(selection, pageIds, e.currentTarget.checked))}
                   />
                 </TableHead>
-                <TableHead className="min-w-64">{t('video.admin.optimization.columns.title')}</TableHead>
-                <TableHead className="w-40 text-right">{t('video.admin.optimization.queue.size')}</TableHead>
-                <TableHead className="w-36">{t('video.admin.optimization.originals.replaced')}</TableHead>
-                <TableHead className="w-56 text-right">{t('video.admin.optimization.queue.actions')}</TableHead>
+                <TableHead>{t('video.admin.optimization.columns.title')}</TableHead>
+                <TableHead className="w-32 text-right">{t('video.admin.optimization.queue.size')}</TableHead>
+                <TableHead className="w-32">{t('video.admin.optimization.originals.replaced')}</TableHead>
+                <TableHead className="w-[24%] text-right">{t('video.admin.optimization.queue.actions')}</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>

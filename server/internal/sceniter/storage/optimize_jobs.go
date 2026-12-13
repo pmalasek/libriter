@@ -198,39 +198,23 @@ func (s *Store) NextOptimizeJob(ctx context.Context, state string, forcedOnly bo
 	return j, err
 }
 
-// JobBrief je stav rozpracované úlohy souboru (bez plánu – pro seznamy).
-type JobBrief struct {
-	ID       uuid.UUID `json:"id"`
-	State    string    `json:"state"`
-	Progress float64   `json:"progress"`
-	Forced   bool      `json:"forced,omitempty"`
-}
-
-// ActiveJobsFor vrátí rozpracované úlohy zadaných souborů.
-func (s *Store) ActiveJobsFor(ctx context.Context, mediaIDs []uuid.UUID) (map[uuid.UUID]JobBrief, error) {
-	out := map[uuid.UUID]JobBrief{}
-	if len(mediaIDs) == 0 {
-		return out, nil
-	}
-	ids, _ := json.Marshal(mediaIDs)
+// ActiveJobMediaIDs vrátí soubory, které mají rozpracovanou úlohu.
+func (s *Store) ActiveJobMediaIDs(ctx context.Context) (map[uuid.UUID]bool, error) {
 	states, _ := json.Marshal(ActiveJobStates)
 	rows, err := s.db.QueryContext(ctx, `
-		SELECT media_file_id, id, state, progress, forced FROM sc_optimize_jobs
-		WHERE media_file_id IN (SELECT value FROM json_each(?1)) AND state IN (SELECT value FROM json_each(?2))`,
-		string(ids), string(states))
+		SELECT media_file_id FROM sc_optimize_jobs
+		WHERE media_file_id IS NOT NULL AND state IN (SELECT value FROM json_each(?1))`, string(states))
 	if err != nil {
-		return nil, fmt.Errorf("active optimize jobs: %w", err)
+		return nil, fmt.Errorf("active optimize media: %w", err)
 	}
 	defer rows.Close()
+	out := map[uuid.UUID]bool{}
 	for rows.Next() {
-		var (
-			media uuid.UUID
-			b     JobBrief
-		)
-		if err := rows.Scan(&media, &b.ID, &b.State, &b.Progress, &b.Forced); err != nil {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		out[media] = b
+		out[id] = true
 	}
 	return out, rows.Err()
 }

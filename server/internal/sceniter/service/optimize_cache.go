@@ -312,9 +312,14 @@ func (o *Optimization) Shows(ctx context.Context, q OptimizeQuery) (*OptimizeSho
 	if err != nil {
 		return nil, err
 	}
+	active, err := o.store.ActiveJobMediaIDs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Díly ve frontě se počítají jen do Queued; seriál, který má ve frontě
+	// všechno, mezi doporučeními není.
 	index := map[uuid.UUID]int{}
 	shows := []OptimizeShow{}
-	var episodes []uuid.UUID
 	for _, it := range all {
 		if it.ShowID == nil || !q.matches(it) || !q.matchesAction(it) {
 			continue
@@ -326,30 +331,19 @@ func (o *Optimization) Shows(ctx context.Context, q OptimizeQuery) (*OptimizeSho
 			shows = append(shows, OptimizeShow{ShowID: *it.ShowID, Title: it.Title, LibraryName: it.LibraryName})
 		}
 		s := &shows[i]
+		if active[it.MediaID] {
+			s.Queued++
+			continue
+		}
 		s.Files++
 		s.SizeBytes += it.SizeBytes
 		s.Score += it.Score.Value
 		s.TranscodeSeconds += it.Usage.TranscodeSeconds
 		if it.Plan.Action == optimize.ActionConvert || it.Plan.Action == optimize.ActionOptional {
 			s.ToConvert++
-			episodes = append(episodes, it.MediaID)
 		}
 	}
-	jobs, err := o.store.ActiveJobsFor(ctx, episodes)
-	if err != nil {
-		return nil, err
-	}
-	for _, it := range all {
-		if it.ShowID == nil {
-			continue
-		}
-		if _, ok := jobs[it.MediaID]; ok {
-			if i, ok := index[*it.ShowID]; ok {
-				shows[i].Queued++
-				shows[i].ToConvert--
-			}
-		}
-	}
+	shows = slices.DeleteFunc(shows, func(s OptimizeShow) bool { return s.Files == 0 })
 	slices.SortStableFunc(shows, func(a, b OptimizeShow) int {
 		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(b.SizeBytes, a.SizeBytes), strings.Compare(a.Title, b.Title))
 	})

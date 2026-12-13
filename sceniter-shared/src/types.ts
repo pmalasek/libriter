@@ -829,7 +829,6 @@ export interface OptimizeItem {
   /** Priorita převodu (přínos / cena) s rozpadem. */
   score: OptimizeScore
   /** Rozpracovaná úloha převodu souboru. */
-  job?: { id: string; state: OptimizeJobState; progress: number; forced?: boolean }
 }
 
 /** Důvody, které zvedly skóre převodu. */
@@ -865,6 +864,8 @@ export interface OptimizeList {
   usage_days: number
   clients: string[]
   incomplete: number
+  /** Soubory odpovídající filtru, které už jsou ve frontě (v seznamu nejsou). */
+  queued: number
 }
 
 /** Filtry seznamu Optimalizace (prázdné = bez omezení). */

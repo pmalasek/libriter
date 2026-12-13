@@ -38,7 +38,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'c
 import { cn } from 'core-web/src/lib/utils'
 import { useAdminLibraries, useEnqueueOptimization, useOptimization, useOptimizationShows } from '@/api/hooks'
 import { Pager, ScoreBadge } from './OptimizationParts'
-import { JobStateBadge, OptimizationOriginals, OptimizationQueue } from './OptimizationQueue'
+import { OptimizationOriginals, OptimizationQueue } from './OptimizationQueue'
 import { OptimizationProfilesDialog } from './OptimizationProfilesDialog'
 
 const ANY = 'any'
@@ -72,9 +72,9 @@ function trackLabel(tr: OptimizeTrack): string {
   return `${tr.codec.toUpperCase()}${ch}${tr.language ? ` ${tr.language}` : ''}`
 }
 
-/** Lze soubor zařadit do fronty? (je co převést a nemá rozpracovanou úlohu) */
+/** Lze soubor zařadit do fronty? (je co převést; zařazené v seznamu nejsou) */
 function selectable(item: OptimizeItem): boolean {
-  return (item.plan.action === 'convert' || item.plan.action === 'optional') && !item.job
+  return item.plan.action === 'convert' || item.plan.action === 'optional'
 }
 
 /**
@@ -289,6 +289,21 @@ function Suggestions() {
         onDone={() => setSelected(new Set())}
       />
 
+      {!byShow && data.data && data.data.queued > 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {t('video.admin.optimization.queuedNote', { count: data.data.queued })}{' '}
+          <button
+            type="button"
+            className="font-medium text-primary underline-offset-4 hover:underline"
+            onClick={() =>
+              setSp(new URLSearchParams({ view: 'queue' }), { replace: true })
+            }
+          >
+            {t('video.admin.optimization.showQueue')}
+          </button>
+        </p>
+      ) : null}
+
       {byShow ? (
         <ShowsView
           filters={filters}
@@ -325,8 +340,8 @@ function Suggestions() {
             </p>
           ) : null}
           <div className="rounded-xl border">
-            <Table>
-              <TableHeader>
+            <Table className="md:table-fixed [&_th]:whitespace-normal">
+              <TableHeader className="max-md:hidden">
                 <TableRow>
                   <TableHead className="w-10">
                     <input
@@ -338,15 +353,9 @@ function Suggestions() {
                       onChange={(e) => pageItems.forEach((i) => toggle(i.media_id, e.currentTarget.checked))}
                     />
                   </TableHead>
-                  <TableHead className="min-w-56">{t('video.admin.optimization.columns.title')}</TableHead>
-                  <TableHead className="min-w-44">{t('video.admin.optimization.columns.source')}</TableHead>
-                  <TableHead className="min-w-48">{t('video.admin.optimization.columns.reasons')}</TableHead>
-                  <TableHead className="min-w-48">{t('video.admin.optimization.columns.proposal')}</TableHead>
-                  <TableHead className="min-w-48">{t('video.admin.optimization.columns.playback')}</TableHead>
-                  <TableHead className="w-28 text-right">
-                    {t('video.admin.optimization.columns.usage', { days: data.data.usage_days })}
-                  </TableHead>
-                  <TableHead className="w-24 text-right">{t('video.admin.optimization.columns.size')}</TableHead>
+                  <TableHead className="w-[45%]">{t('video.admin.optimization.columns.titleSource')}</TableHead>
+                  <TableHead className="w-[33%]">{t('video.admin.optimization.columns.reasonsProposal')}</TableHead>
+                  <TableHead>{t('video.admin.optimization.columns.playback')}</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -354,6 +363,7 @@ function Suggestions() {
                   <ItemRow
                     key={item.media_id}
                     item={item}
+                    usageDays={data.data.usage_days}
                     selected={selected.has(item.media_id)}
                     onSelect={(on) => toggle(item.media_id, on)}
                   />
@@ -470,15 +480,28 @@ const actionVariant: Record<OptimizeAction, 'default' | 'secondary' | 'destructi
   none: 'outline',
 }
 
-function ItemRow({ item, selected, onSelect }: { item: OptimizeItem; selected: boolean; onSelect: (on: boolean) => void }) {
+function ItemRow({
+  item,
+  usageDays,
+  selected,
+  onSelect,
+}: {
+  item: OptimizeItem
+  usageDays: number
+  selected: boolean
+  onSelect: (on: boolean) => void
+}) {
   const { t } = useTranslation()
   const plan = item.plan
   const link = item.kind === 'movie' ? `/movies/${item.movie_id}` : item.show_id ? `/shows/${item.show_id}` : undefined
   const clients = Object.keys(plan.before).filter((c) => plan.before[c] !== 'direct')
   const usage = item.usage.transcode_seconds + item.usage.transcode_audio_seconds + item.usage.remux_seconds
+  // Buňky se zalamují (tabulka nesmí být širší než obrazovka); pod md se
+  // řádek skládá pod sebe.
+  const cell = 'whitespace-normal align-top max-md:block max-md:px-3'
   return (
-    <TableRow className="align-top" data-state={selected ? 'selected' : undefined}>
-      <TableCell>
+    <TableRow className="max-md:flex max-md:flex-col max-md:py-2" data-state={selected ? 'selected' : undefined}>
+      <TableCell className={cn(cell, 'max-md:hidden')}>
         <input
           type="checkbox"
           className="mt-1 size-4 accent-primary"
@@ -488,8 +511,16 @@ function ItemRow({ item, selected, onSelect }: { item: OptimizeItem; selected: b
           onChange={(e) => onSelect(e.currentTarget.checked)}
         />
       </TableCell>
-      <TableCell>
+      <TableCell className={cn(cell, 'min-w-0 space-y-1')}>
         <div className="flex flex-wrap items-center gap-2">
+          <input
+            type="checkbox"
+            className="size-4 accent-primary md:hidden"
+            aria-label={t('video.admin.optimization.enqueue.select', { title: titleOf(item) })}
+            checked={selected}
+            disabled={!selectable(item)}
+            onChange={(e) => onSelect(e.currentTarget.checked)}
+          />
           {link ? (
             <Link to={link} className="font-medium text-primary underline-offset-4 hover:underline">
               {titleOf(item) || t('video.admin.watching.unknownTitle')}
@@ -498,36 +529,41 @@ function ItemRow({ item, selected, onSelect }: { item: OptimizeItem; selected: b
             <span className="font-medium">{titleOf(item)}</span>
           )}
           <Badge variant={actionVariant[plan.action]}>{t(`video.admin.optimization.actions.${plan.action}`)}</Badge>
-          {item.job ? <JobStateBadge state={item.job.state} progress={item.job.progress} /> : null}
           <ScoreBadge score={item.score} />
         </div>
-        <p className="break-all text-xs text-muted-foreground">{item.file_path}</p>
-        <p className="text-xs text-muted-foreground">{item.library_name}</p>
-      </TableCell>
-      <TableCell className="text-sm">
-        <div>
-          {[item.container, item.video_codec?.toUpperCase(), item.width && item.height ? `${item.width}×${item.height}` : null]
+        <p className="break-all text-xs text-muted-foreground">
+          {item.file_path} · {item.library_name}
+        </p>
+        <p className="text-sm">
+          {[
+            item.container,
+            item.video_codec?.toUpperCase(),
+            item.width && item.height ? `${item.width}×${item.height}` : null,
+            formatBytes(item.size_bytes),
+          ]
             .filter(Boolean)
             .join(' · ')}
-        </div>
-        <div className="text-xs text-muted-foreground">{item.audio.map(trackLabel).join(', ') || '–'}</div>
-        {item.subtitles.length > 0 ? (
-          <div className="text-xs text-muted-foreground">
-            {t('video.admin.optimization.subtitleCount', { count: item.subtitles.length })}
+        </p>
+        <p className="text-xs text-muted-foreground">
+          {item.audio.map(trackLabel).join(', ') || '–'}
+          {item.subtitles.length > 0
+            ? ` · ${t('video.admin.optimization.subtitleCount', { count: item.subtitles.length })}`
+            : ''}
+        </p>
+      </TableCell>
+      <TableCell className={cn(cell, 'space-y-1.5 text-sm')}>
+        {plan.reasons.length > 0 ? (
+          <div className="flex flex-wrap gap-1">
+            {plan.reasons.map((r) => (
+              <Badge key={r} variant="outline" className="whitespace-normal font-normal">
+                {t(`video.admin.optimization.reasons.${r}`, { defaultValue: r })}
+              </Badge>
+            ))}
           </div>
         ) : null}
+        {plan.action === 'none' ? null : <Proposal item={item} />}
       </TableCell>
-      <TableCell>
-        <div className="flex flex-wrap gap-1">
-          {plan.reasons.map((r) => (
-            <Badge key={r} variant="outline" className="font-normal">
-              {t(`video.admin.optimization.reasons.${r}`, { defaultValue: r })}
-            </Badge>
-          ))}
-        </div>
-      </TableCell>
-      <TableCell className="text-sm">{plan.action === 'none' ? '–' : <Proposal item={item} />}</TableCell>
-      <TableCell className="text-xs">
+      <TableCell className={cn(cell, 'text-xs')}>
         {clients.length === 0 ? (
           <span className="text-muted-foreground">{t('video.admin.optimization.allDirect')}</span>
         ) : (
@@ -545,16 +581,16 @@ function ItemRow({ item, selected, onSelect }: { item: OptimizeItem; selected: b
             ))}
           </ul>
         )}
-      </TableCell>
-      <TableCell className="text-right tabular-nums text-sm">
-        {usage > 0 ? formatDuration(usage) : '–'}
-        {item.usage.plays > 0 ? (
-          <div className="text-xs text-muted-foreground">
-            {t('video.admin.optimization.plays', { count: item.usage.plays })}
-          </div>
+        {usage > 0 || item.usage.plays > 0 ? (
+          <p className="mt-1 text-muted-foreground">
+            {t('video.admin.optimization.usageLine', {
+              days: usageDays,
+              time: usage > 0 ? formatDuration(usage) : '–',
+            })}
+            {item.usage.plays > 0 ? ` · ${t('video.admin.optimization.plays', { count: item.usage.plays })}` : ''}
+          </p>
         ) : null}
       </TableCell>
-      <TableCell className="text-right tabular-nums text-sm">{formatBytes(item.size_bytes)}</TableCell>
     </TableRow>
   )
 }
@@ -643,17 +679,17 @@ function ShowsView({
   return (
     <>
       <div className="rounded-xl border">
-        <Table>
+        <Table className="md:table-fixed [&_td]:whitespace-normal [&_th]:whitespace-normal">
           <TableHeader>
             <TableRow>
-              <TableHead className="min-w-56">{t('video.admin.optimization.group.columns.show')}</TableHead>
+              <TableHead>{t('video.admin.optimization.group.columns.show')}</TableHead>
               <TableHead className="w-24 text-right">{t('video.admin.optimization.group.columns.episodes')}</TableHead>
               <TableHead className="w-28 text-right">{t('video.admin.optimization.group.columns.toConvert')}</TableHead>
               <TableHead className="w-28 text-right">
                 {t('video.admin.optimization.columns.usage', { days: usageDays })}
               </TableHead>
               <TableHead className="w-24 text-right">{t('video.admin.optimization.columns.size')}</TableHead>
-              <TableHead className="w-44 text-right">{t('video.admin.optimization.queue.actions')}</TableHead>
+              <TableHead className="w-48 text-right">{t('video.admin.optimization.queue.actions')}</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>

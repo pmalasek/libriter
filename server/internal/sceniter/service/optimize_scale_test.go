@@ -146,6 +146,17 @@ func TestEnqueueBatchesAndScores(t *testing.T) {
 	if again.Queued != 0 || again.Skipped[SkipQueued] != 800 {
 		t.Fatalf("druhé zařazení %+v", again)
 	}
+	// Zařazené soubory v doporučeních nejsou, jen se spočítají.
+	list, err := o.List(ctx, OptimizeQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if list.Queued != 800 || list.Total != 0 || list.Counts.Action["convert"] != 0 || list.Counts.Action["none"] != 400 {
+		t.Fatalf("doporučení po zařazení: ve frontě %d, celkem %d, počty %v", list.Queued, list.Total, list.Counts.Action)
+	}
+	if all, err := o.List(ctx, OptimizeQuery{Action: "all"}); err != nil || all.Total != 400 || all.Queued != 800 {
+		t.Fatalf("vše po zařazení: %v %+v", err, all)
+	}
 	jobs, err := o.Jobs(ctx, JobsQuery{States: []string{"queued"}, PerPage: 10})
 	if err != nil {
 		t.Fatal(err)
