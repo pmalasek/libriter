@@ -131,6 +131,8 @@ type Status struct {
 	Current     *uuid.UUID `json:"current,omitempty"`
 	Suspended   bool       `json:"suspended"`
 	WaitingPlay []string   `json:"waiting_play"` // úlohy připravené k výměně, soubor se přehrává
+	// Bulk je poslední hromadná akce (nil = zatím žádná).
+	Bulk *BulkStatus `json:"bulk,omitempty"`
 }
 
 // Runner provádí úlohy fronty: jednu naráz, s nízkou prioritou, v nočním
@@ -159,6 +161,11 @@ type Runner struct {
 	cur     *active
 	hold    string
 	waiting []string
+	// base: kontext běhu serveru (Start) – hromadné akce přežijí požadavek,
+	// který je spustil.
+	base       context.Context
+	bulk       *BulkStatus
+	bulkCancel context.CancelFunc
 }
 
 type active struct {
@@ -179,7 +186,7 @@ func NewRunner(cfg QueueConfig, store *storage.Store, files Files, streams Strea
 	ffprobe, _ := exec.LookPath("ffprobe")
 	return &Runner{cfg: cfg, store: store, files: files, streams: streams, ffmpeg: ffmpeg, ffprobe: ffprobe,
 		log: slog.Default().With("component", "sceniter-optimize"), now: time.Now, playingFor: 2 * time.Minute,
-		wake: make(chan struct{}, 1), sched: DefaultSchedule()}
+		wake: make(chan struct{}, 1), sched: DefaultSchedule(), base: context.Background()}
 }
 
 // Config vrátí technické nastavení fronty.
@@ -263,6 +270,9 @@ func (r *Runner) Recover(ctx context.Context) {
 
 // Start spustí frontu na pozadí.
 func (r *Runner) Start(ctx context.Context) {
+	r.mu.Lock()
+	r.base = ctx
+	r.mu.Unlock()
 	go func() {
 		t := time.NewTicker(20 * time.Second)
 		defer t.Stop()
@@ -294,6 +304,9 @@ func (r *Runner) Status() Status {
 	if r.cur != nil {
 		id := r.cur.job
 		st.Current, st.Suspended = &id, r.cur.suspended
+	}
+	if r.bulk != nil {
+		st.Bulk = r.bulk.copy()
 	}
 	return st
 }

@@ -24,6 +24,7 @@ const (
 	AuditOptimizeJob     = "sceniter.optimize_job"
 	AuditOptimizeQueue   = "sceniter.optimize_queue"
 	AuditOptimizeClear   = "sceniter.optimize_clear"
+	AuditOptimizeBulk    = "sceniter.optimize_bulk"
 	auditTargetJob       = "sceniter_optimize_job"
 )
 
@@ -34,6 +35,8 @@ func writeOptimizeError(w http.ResponseWriter, err error) bool {
 		return false
 	case errors.Is(err, service.ErrQueueUnavailable):
 		writeError(w, http.StatusServiceUnavailable, "optimize.unavailable", err.Error())
+	case errors.Is(err, service.ErrBulkRunning):
+		writeError(w, http.StatusConflict, "optimize.bulk_running", err.Error())
 	case errors.Is(err, service.ErrJobState):
 		writeError(w, http.StatusConflict, "optimize.state", err.Error())
 	case errors.Is(err, scanner.ErrSourceChanged), errors.Is(err, scanner.ErrTargetExists),
@@ -260,6 +263,39 @@ func (h *Handler) ClearOptimizationJobs(w http.ResponseWriter, r *http.Request) 
 		TargetType: auditTargetJob, TargetID: "queue", Details: map[string]int{"removed": n}})
 	slog.Info("sceniter: vyčištění fronty převodů", "smazáno", n)
 	writeJSON(w, http.StatusOK, map[string]int{"removed": n})
+}
+
+// POST /sceniter/admin/optimization/jobs/bulk  (admin)
+//
+// {action, job_ids} nebo {action, filter: {state, q, originals}} spustí
+// hromadnou akci na pozadí (restore, delete_original, cancel, pause, resume,
+// retry, force) → 202 {total}. Průběh je ve stavu fronty (status.bulk);
+// 409, když jiná dávka ještě běží.
+func (h *Handler) BulkOptimizationJobs(w http.ResponseWriter, r *http.Request) {
+	var req service.BulkRequest
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "request.invalid_body", "neplatný formát požadavku")
+		return
+	}
+	res, err := h.Optimize.Bulk(r.Context(), req)
+	if writeOptimizeError(w, err) {
+		return
+	}
+	h.Audit.Record(r.Context(), userID(r), coreservice.AuditEvent{Action: AuditOptimizeBulk,
+		TargetType: auditTargetJob, TargetID: req.Action,
+		Details: map[string]any{"action": req.Action, "total": res.Total, "filter": req.Filter}})
+	slog.Info("sceniter: hromadná akce fronty převodů", "akce", req.Action, "úloh", res.Total)
+	writeJSON(w, http.StatusAccepted, res)
+}
+
+// POST /sceniter/admin/optimization/jobs/bulk/cancel  (admin)
+//
+// Zastaví hromadnou akci po rozpracované položce.
+func (h *Handler) CancelBulkOptimization(w http.ResponseWriter, r *http.Request) {
+	if writeOptimizeError(w, h.Optimize.CancelBulk()) {
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // GET /sceniter/admin/optimization/originals?q=&page=&per_page=  (admin)

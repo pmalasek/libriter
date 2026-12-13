@@ -2,6 +2,8 @@ package optimize_test
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -417,5 +419,107 @@ func TestClearFinishedJobs(t *testing.T) {
 		if kept := err == nil; kept != c.keep {
 			t.Fatalf("%s (originál %v): zůstala %v", c.state, c.backup, kept)
 		}
+	}
+}
+
+// Hromadné smazání originálů podle filtru pohledu Originály: soubory
+// z .originals zmizí, úlohy zůstanou hotové bez originálu, převedené
+// soubory zůstanou. Druhá dávka během běhu → ErrBulkRunning.
+func TestBulkDeleteOriginals(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	conn, err := db.Open(ctx, config.DBConfig{Path: filepath.Join(t.TempDir(), "test.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := db.MigrateModule(ctx, conn, "sceniter", migrations.FS); err != nil {
+		t.Fatal(err)
+	}
+	store := storage.New(conn)
+	var backups []string
+	for i := range 3 {
+		src := fmt.Sprintf("Filmy/Film %d.mkv", i)
+		backup := fmt.Sprintf("Filmy/.originals/Film %d.mkv", i)
+		target := fmt.Sprintf("Filmy/Film %d.mp4", i)
+		for _, rel := range []string{backup, target} {
+			p := filepath.Join(root, filepath.FromSlash(rel))
+			os.MkdirAll(filepath.Dir(p), 0o755)
+			os.WriteFile(p, []byte(rel), 0o644)
+		}
+		j := &storage.OptimizeJob{Kind: "movie", Title: fmt.Sprintf("Film %d", i), SourcePath: src, SourceSize: 1,
+			Profile: []byte(`{}`), Plan: []byte(`{}`)}
+		if err := store.InsertOptimizeJob(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+		moves := []storage.FileMove{{From: src, To: backup, Kind: "original"}}
+		size := int64(10)
+		if _, err := store.UpdateOptimizeJob(ctx, j.ID, nil, storage.JobDone,
+			storage.JobUpdate{Moves: &moves, BackupPath: &backup, TargetPath: &target, BackupSize: &size}); err != nil {
+			t.Fatal(err)
+		}
+		backups = append(backups, backup)
+	}
+	scn := scanner.New(root, store)
+	queue := optimize.NewRunner(optimize.QueueConfig{}, store, scn, nil)
+	opt := service.NewOptimization(store).WithQueue(queue, scn)
+
+	// Běžící dávka (blokovaná) nepustí druhou; zastavení ji ukončí.
+	started, release := make(chan struct{}, 2), make(chan struct{})
+	if err := queue.Bulk("test", []uuid.UUID{uuid.New(), uuid.New()}, func(context.Context, uuid.UUID) error {
+		started <- struct{}{}
+		<-release
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	if _, err := opt.Bulk(ctx, service.BulkRequest{Action: "delete_original",
+		Filter: &service.BulkFilter{Originals: true}}); !errors.Is(err, service.ErrBulkRunning) {
+		t.Fatalf("druhá dávka: %v", err)
+	}
+	queue.CancelBulk()
+	close(release)
+	waitFor(t, 5*time.Second, "zastavení dávky", func() bool { return !queue.BulkStatus().Running })
+	if st := queue.BulkStatus(); !st.Cancelled || st.Done != 1 {
+		t.Fatalf("zastavená dávka %+v", st)
+	}
+
+	res, err := opt.Bulk(ctx, service.BulkRequest{Action: "delete_original", Filter: &service.BulkFilter{Originals: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Total != 3 {
+		t.Fatalf("dávka %d úloh", res.Total)
+	}
+	waitFor(t, 5*time.Second, "smazání originálů", func() bool { return !queue.BulkStatus().Running })
+	if st := queue.BulkStatus(); st.Done != 3 || st.Failed != 0 || st.Action != "delete_original" {
+		t.Fatalf("dávka %+v", st)
+	}
+	for _, b := range backups {
+		if _, err := os.Stat(filepath.Join(root, filepath.FromSlash(b))); !os.IsNotExist(err) {
+			t.Fatalf("%s zůstal", b)
+		}
+	}
+	orig, err := opt.Originals(ctx, service.OriginalsQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if orig.Total != 0 || orig.Bulk == nil || orig.Bulk.Done != 3 {
+		t.Fatalf("originály po dávce: %d, dávka %+v", orig.Total, orig.Bulk)
+	}
+	// Stejná dávka znovu: nic k provedení.
+	if _, err := opt.Bulk(ctx, service.BulkRequest{Action: "delete_original",
+		Filter: &service.BulkFilter{Originals: true}}); !errors.Is(err, service.ErrInvalid) {
+		t.Fatalf("prázdná dávka: %v", err)
+	}
+	// Úloha v jiném stavu se přeskočí, nespadne.
+	jobs, _ := opt.Jobs(ctx, service.JobsQuery{})
+	if _, err := opt.Bulk(ctx, service.BulkRequest{Action: "pause", JobIDs: []uuid.UUID{jobs.Jobs[0].ID}}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, 5*time.Second, "pozastavení", func() bool { return !queue.BulkStatus().Running })
+	if st := queue.BulkStatus(); st.Skipped != 1 || st.Failed != 0 {
+		t.Fatalf("hotovou úlohu nejde pozastavit – má se přeskočit: %+v", st)
 	}
 }

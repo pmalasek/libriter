@@ -39,9 +39,29 @@ import {
   useOptimizationOriginals,
   useSaveOptimizationSettings,
 } from '@/api/hooks'
+import { BulkBar, BulkProgress, SelectAllHint, type Selection } from './OptimizationBulk'
 import { Pager, ScoreBadge } from './OptimizationParts'
 
 const ALL = 'all'
+const noSelection = (): Selection => ({ all: false, ids: new Set() })
+
+/** Přepne úlohy v (vyjmenovaném) výběru; „vše podle filtru“ se tím zruší na výčet. */
+function toggleIds(sel: Selection, ids: string[], on: boolean): Selection {
+  const next = new Set(sel.all ? [] : sel.ids)
+  for (const id of ids) {
+    if (on) next.add(id)
+    else next.delete(id)
+  }
+  return { all: false, ids: next }
+}
+
+function selectedCount(sel: Selection, total: number): number {
+  return sel.all ? total : sel.ids.size
+}
+
+function isSelected(sel: Selection, id: string): boolean {
+  return sel.all || sel.ids.has(id)
+}
 const FILTER_STATES: OptimizeJobState[] = ['queued', 'running', 'ready', 'paused', 'done', 'error', 'cancelled', 'restored']
 
 const stateTone: Record<OptimizeJobState, string> = {
@@ -128,6 +148,7 @@ export function OptimizationQueue() {
   const [stateFilter, setStateFilter] = useState<OptimizeJobState | undefined>()
   const [q, setQ] = useState('')
   const [page, setPage] = useState(1)
+  const [selection, setSelection] = useState<Selection>(noSelection)
   const jobs = useOptimizationJobs({ state: stateFilter ? [stateFilter] : undefined, q, page })
   const action = useJobAction()
   const [confirm, setConfirm] = useState<{ job: OptimizeJob; action: OptimizeJobAction } | null>(null)
@@ -210,6 +231,7 @@ export function OptimizationQueue() {
           onValueChange={(v) => {
             setStateFilter(v === ALL ? undefined : (v as OptimizeJobState))
             setPage(1)
+            setSelection(noSelection())
           }}
         >
           <SelectTrigger className="w-auto min-w-40" aria-label={t('video.admin.optimization.queue.state')}>
@@ -234,16 +256,44 @@ export function OptimizationQueue() {
             if (e.key === 'Enter') {
               setQ(e.currentTarget.value.trim())
               setPage(1)
+              setSelection(noSelection())
             }
           }}
           onBlur={(e) => {
             if (e.currentTarget.value.trim() !== q) {
               setQ(e.currentTarget.value.trim())
               setPage(1)
+              setSelection(noSelection())
             }
           }}
         />
       </div>
+
+      <BulkProgress bulk={status.bulk} />
+      <BulkBar
+        count={selectedCount(selection, jobs.data.total)}
+        actions={[
+          { action: 'force', icon: ZapIcon },
+          { action: 'pause', icon: PauseIcon },
+          { action: 'resume', icon: PlayIcon },
+          { action: 'retry', icon: RotateCcwIcon },
+          { action: 'cancel', icon: XIcon, destructive: true },
+        ]}
+        confirm={['cancel']}
+        running={Boolean(status.bulk?.running)}
+        request={(a) =>
+          selection.all
+            ? { action: a, filter: { state: stateFilter, q } }
+            : { action: a, job_ids: [...selection.ids] }
+        }
+        onDone={() => setSelection(noSelection())}
+      />
+      <SelectAllHint
+        selection={selection}
+        pageIds={jobs.data.jobs.map((j) => j.id)}
+        total={jobs.data.total}
+        onSelectAll={() => setSelection({ all: true })}
+      />
 
       {jobs.data.jobs.length === 0 ? (
         <EmptyState title={t('video.admin.optimization.queue.empty')} icon={ListChecksIcon} />
@@ -252,6 +302,17 @@ export function OptimizationQueue() {
           <Table>
             <TableHeader>
               <TableRow>
+                <TableHead className="w-10">
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-primary"
+                    aria-label={t('video.admin.optimization.enqueue.selectPage')}
+                    checked={jobs.data.jobs.length > 0 && jobs.data.jobs.every((j) => isSelected(selection, j.id))}
+                    onChange={(e) =>
+                      setSelection(toggleIds(selection, jobs.data.jobs.map((j) => j.id), e.currentTarget.checked))
+                    }
+                  />
+                </TableHead>
                 <TableHead className="min-w-64">{t('video.admin.optimization.columns.title')}</TableHead>
                 <TableHead className="min-w-40">{t('video.admin.optimization.queue.state')}</TableHead>
                 <TableHead className="w-40 text-right">{t('video.admin.optimization.queue.size')}</TableHead>
@@ -260,7 +321,16 @@ export function OptimizationQueue() {
             </TableHeader>
             <TableBody>
               {jobs.data.jobs.map((job) => (
-                <TableRow key={job.id} className="align-top">
+                <TableRow key={job.id} className="align-top" data-state={isSelected(selection, job.id) ? 'selected' : undefined}>
+                  <TableCell>
+                    <input
+                      type="checkbox"
+                      className="mt-1 size-4 accent-primary"
+                      aria-label={t('video.admin.optimization.enqueue.select', { title: job.title })}
+                      checked={isSelected(selection, job.id)}
+                      onChange={(e) => setSelection(toggleIds(selection, [job.id], e.currentTarget.checked))}
+                    />
+                  </TableCell>
                   <TableCell>
                     <div className="font-medium">{job.title}</div>
                     <p className="break-all text-xs text-muted-foreground">{job.target_path ?? job.source_path}</p>
@@ -268,7 +338,7 @@ export function OptimizationQueue() {
                   </TableCell>
                   <TableCell className="text-sm">
                     <JobStateBadge state={job.state} />
-                    {job.forced ? (
+                    {job.forced && !['done', 'restored', 'error', 'cancelled'].includes(job.state) ? (
                       <span className="ml-1 inline-flex items-center gap-1 rounded-md bg-violet-500/15 px-2 py-0.5 text-xs font-medium text-violet-700 dark:text-violet-300">
                         <ZapIcon className="size-3" />
                         {t('video.admin.optimization.queue.forced')}
@@ -421,7 +491,7 @@ function ConfirmJobAction({
         <AlertDialogFooter>
           <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
           <AlertDialogAction
-            className={a === 'delete_original' ? 'bg-destructive text-white hover:bg-destructive/90' : undefined}
+            variant={a === 'delete_original' ? 'destructive' : 'default'}
             onClick={() => {
               if (confirm) onConfirm(confirm)
               onClose()
@@ -442,12 +512,19 @@ export function OptimizationOriginals() {
   const [page, setPage] = useState(1)
   const originals = useOptimizationOriginals(q, page)
   const action = useJobAction()
+  const [selection, setSelection] = useState<Selection>(noSelection)
   const [confirm, setConfirm] = useState<{ job: { id: string; title: string }; action: OptimizeJobAction } | null>(null)
 
   if (originals.isPending) return <LoadingList count={4} />
   if (originals.error) return <ErrorState error={originals.error} onRetry={() => void originals.refetch()} />
   const data = originals.data
   const ask = (o: OptimizeOriginal, a: OptimizeJobAction) => setConfirm({ job: { id: o.job_id, title: o.title }, action: a })
+  const pageIds = data.items.map((o) => o.job_id)
+  // Velikost výběru: u „vše podle filtru“ součet ze serveru, jinak ze stránky
+  // (vybrané na jiných stránkách tu nejsou – velikost je pak dolní odhad).
+  const selectedSize = selection.all
+    ? data.total_size
+    : data.items.filter((o) => selection.ids.has(o.job_id)).reduce((sum, o) => sum + o.size, 0)
 
   return (
     <div className="space-y-4">
@@ -479,15 +556,36 @@ export function OptimizationOriginals() {
           if (e.key === 'Enter') {
             setQ(e.currentTarget.value.trim())
             setPage(1)
+            setSelection(noSelection())
           }
         }}
         onBlur={(e) => {
           if (e.currentTarget.value.trim() !== q) {
             setQ(e.currentTarget.value.trim())
             setPage(1)
+            setSelection(noSelection())
           }
         }}
       />
+
+      <BulkProgress bulk={data.bulk} />
+      <BulkBar
+        count={selectedCount(selection, data.total)}
+        size={formatBytes(selectedSize)}
+        actions={[
+          { action: 'restore', icon: ArchiveRestoreIcon },
+          { action: 'delete_original', icon: Trash2Icon, destructive: true },
+        ]}
+        confirm={['restore', 'delete_original']}
+        running={Boolean(data.bulk?.running)}
+        request={(a) =>
+          selection.all
+            ? { action: a, filter: { originals: true, q } }
+            : { action: a, job_ids: [...selection.ids] }
+        }
+        onDone={() => setSelection(noSelection())}
+      />
+      <SelectAllHint selection={selection} pageIds={pageIds} total={data.total} onSelectAll={() => setSelection({ all: true })} />
 
       {data.items.length === 0 ? (
         <EmptyState title={t('video.admin.optimization.originals.empty')} icon={ArchiveRestoreIcon} />
@@ -496,6 +594,15 @@ export function OptimizationOriginals() {
           <Table>
             <TableHeader>
               <TableRow>
+                <TableHead className="w-10">
+                  <input
+                    type="checkbox"
+                    className="size-4 accent-primary"
+                    aria-label={t('video.admin.optimization.enqueue.selectPage')}
+                    checked={pageIds.length > 0 && pageIds.every((id) => isSelected(selection, id))}
+                    onChange={(e) => setSelection(toggleIds(selection, pageIds, e.currentTarget.checked))}
+                  />
+                </TableHead>
                 <TableHead className="min-w-64">{t('video.admin.optimization.columns.title')}</TableHead>
                 <TableHead className="w-40 text-right">{t('video.admin.optimization.queue.size')}</TableHead>
                 <TableHead className="w-36">{t('video.admin.optimization.originals.replaced')}</TableHead>
@@ -504,7 +611,16 @@ export function OptimizationOriginals() {
             </TableHeader>
             <TableBody>
               {data.items.map((o) => (
-                <TableRow key={o.job_id} className="align-top">
+                <TableRow key={o.job_id} className="align-top" data-state={isSelected(selection, o.job_id) ? 'selected' : undefined}>
+                  <TableCell>
+                    <input
+                      type="checkbox"
+                      className="mt-1 size-4 accent-primary"
+                      aria-label={t('video.admin.optimization.enqueue.select', { title: o.title })}
+                      checked={isSelected(selection, o.job_id)}
+                      onChange={(e) => setSelection(toggleIds(selection, [o.job_id], e.currentTarget.checked))}
+                    />
+                  </TableCell>
                   <TableCell>
                     <div className="font-medium">{o.title}</div>
                     <p className="break-all text-xs text-muted-foreground">{o.path}</p>

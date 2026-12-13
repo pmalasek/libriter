@@ -34,6 +34,7 @@ import {
   type OptimizeJobAction,
   type OptimizeJobs,
   type OptimizeJobsQuery,
+  type OptimizeBulkRequest,
   type OptimizeShowList,
   type OptimizeOriginals,
   type OptimizeQueueSettings,
@@ -482,6 +483,7 @@ export function useOptimizationJobs(query: OptimizeJobsQuery = {}) {
     },
     placeholderData: (prev) => prev,
     refetchInterval: (q) => {
+      if (q.state.data?.status.bulk?.running) return 2_000
       const c = q.state.data?.counts
       return c && (c.running || c.verifying || c.swapping || c.ready || c.queued) ? 5_000 : 30_000
     },
@@ -508,6 +510,25 @@ export function useSaveOptimizationSettings() {
     mutationFn: (body: OptimizeQueueSettings) =>
       apiFetch<OptimizeQueueSettings>(`${BASE}/admin/optimization/settings`, { method: 'PUT', json: body }),
     onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.adminOptimizationJobs }),
+  })
+}
+
+/** Spustí hromadnou akci na pozadí; průběh je ve stavu fronty (bulk). */
+export function useOptimizationBulk() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: OptimizeBulkRequest) =>
+      apiFetch<{ total: number }>(`${BASE}/admin/optimization/jobs/bulk`, { method: 'POST', json: body }),
+    onSettled: () => qc.invalidateQueries({ queryKey: queryKeys.adminOptimization }),
+  })
+}
+
+/** Zastaví hromadnou akci po rozpracované položce. */
+export function useCancelOptimizationBulk() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => apiFetch<void>(`${BASE}/admin/optimization/jobs/bulk/cancel`, { method: 'POST' }),
+    onSettled: () => qc.invalidateQueries({ queryKey: queryKeys.adminOptimization }),
   })
 }
 
@@ -542,6 +563,8 @@ export function useOptimizationOriginals(q = '', page = 1) {
       return { ...res, items: list(res.items), disks: list(res.disks) }
     },
     placeholderData: (prev) => prev,
+    // Během hromadné obnovy či mazání sledovat průběh.
+    refetchInterval: (query) => (query.state.data?.bulk?.running ? 2_000 : false),
   })
 }
 

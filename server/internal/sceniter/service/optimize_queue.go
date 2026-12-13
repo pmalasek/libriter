@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -23,6 +24,9 @@ var ErrQueueUnavailable = errors.New("fronta převodů není k dispozici")
 
 // ErrJobState: akci nejde v tomto stavu úlohy provést.
 var ErrJobState = optimize.ErrState
+
+// ErrBulkRunning: jiná hromadná akce ještě běží.
+var ErrBulkRunning = optimize.ErrBulkRunning
 
 // WithQueue připojí frontu převodů a práci se soubory knihovny.
 func (o *Optimization) WithQueue(q *optimize.Runner, files optimize.Files) *Optimization {
@@ -351,6 +355,8 @@ type OriginalsResponse struct {
 	TotalSize  int64          `json:"total_size"`
 	ResultSize int64          `json:"result_size"`
 	Disks      []DiskSpace    `json:"disks"`
+	// Bulk je poslední hromadná akce (průběh obnovy či mazání).
+	Bulk *optimize.BulkStatus `json:"bulk,omitempty"`
 }
 
 // originalsFilter vybírá hotové úlohy s uloženým originálem.
@@ -371,7 +377,7 @@ func (o *Optimization) Originals(ctx context.Context, q OriginalsQuery) (*Origin
 		return nil, err
 	}
 	out := &OriginalsResponse{Items: []OriginalItem{}, Disks: []DiskSpace{}, Total: p.Total, Page: page, PerPage: perPage,
-		TotalSize: p.BackupSize, ResultSize: p.ResultSize}
+		TotalSize: p.BackupSize, ResultSize: p.ResultSize, Bulk: o.queue.BulkStatus()}
 	for _, j := range p.Jobs {
 		it := OriginalItem{JobID: j.ID, MediaID: j.MediaID, Title: j.Title, Path: deref(j.BackupPath),
 			SourcePath: j.SourcePath, TargetPath: deref(j.TargetPath), FinishedAt: j.FinishedAt}
@@ -396,6 +402,80 @@ func (o *Optimization) Originals(ctx context.Context, q OriginalsQuery) (*Origin
 			Free: int64(st.Bavail) * int64(st.Bsize), Total: int64(st.Blocks) * int64(st.Bsize)})
 	}
 	return out, nil
+}
+
+// BulkFilter vybírá úlohy hromadné akce místo výčtu ID.
+type BulkFilter struct {
+	// State: stavy oddělené čárkou (prázdné = všechny).
+	State  string `json:"state"`
+	Search string `json:"q"`
+	// Originals: hotové úlohy s uloženým originálem (pohled Originály).
+	Originals bool `json:"originals"`
+}
+
+// BulkRequest je hromadná akce nad vybranými úlohami nebo nad filtrem.
+type BulkRequest struct {
+	Action string      `json:"action"`
+	JobIDs []uuid.UUID `json:"job_ids"`
+	Filter *BulkFilter `json:"filter"`
+}
+
+// BulkResult říká, kolik úloh dávka zpracuje.
+type BulkResult struct {
+	Total int `json:"total"`
+}
+
+var bulkActions = []string{"restore", "delete_original", "cancel", "pause", "resume", "retry", "force"}
+
+// Bulk spustí hromadnou akci na pozadí; průběh je ve stavu fronty
+// (status.bulk). ErrBulkRunning, když jiná ještě běží.
+func (o *Optimization) Bulk(ctx context.Context, req BulkRequest) (*BulkResult, error) {
+	if o.queue == nil {
+		return nil, ErrQueueUnavailable
+	}
+	if !slices.Contains(bulkActions, req.Action) {
+		return nil, fmt.Errorf("%w: neznámá akce %q", ErrInvalid, req.Action)
+	}
+	ids := req.JobIDs
+	if req.Filter != nil {
+		f := storage.JobFilter{Search: strings.TrimSpace(req.Filter.Search)}
+		if req.Filter.Originals {
+			f = originalsFilter(f.Search)
+		} else if req.Filter.State != "" {
+			f.States = strings.Split(req.Filter.State, ",")
+		}
+		var err error
+		if ids, err = o.store.OptimizeJobIDs(ctx, f); err != nil {
+			return nil, err
+		}
+	} else {
+		seen := make(map[uuid.UUID]bool, len(ids))
+		ids = slices.DeleteFunc(slices.Clone(ids), func(id uuid.UUID) bool {
+			dup := seen[id]
+			seen[id] = true
+			return dup
+		})
+	}
+	if len(ids) == 0 {
+		return nil, fmt.Errorf("%w: žádné úlohy", ErrInvalid)
+	}
+	action := req.Action
+	err := o.queue.Bulk(action, ids, func(ctx context.Context, id uuid.UUID) error {
+		return o.JobAction(ctx, id, action)
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &BulkResult{Total: len(ids)}, nil
+}
+
+// CancelBulk zastaví běžící hromadnou akci po rozpracované položce.
+func (o *Optimization) CancelBulk() error {
+	if o.queue == nil {
+		return ErrQueueUnavailable
+	}
+	o.queue.CancelBulk()
+	return nil
 }
 
 // ClearFinished smaže z fronty dokončené úlohy (zrušené, chybné, obnovené

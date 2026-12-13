@@ -987,6 +987,8 @@ export interface OptimizeJobs {
     suspended: boolean
     /** Úlohy připravené k výměně, jejichž soubor se právě přehrává. */
     waiting_play: string[]
+    /** Poslední hromadná akce. */
+    bulk?: OptimizeBulkStatus
   }
   counts: Partial<Record<OptimizeJobState, number>>
   summary: {
@@ -1001,6 +1003,32 @@ export interface OptimizeJobs {
   }
   /** Dokončené úlohy, které smaže „Vyčistit dokončené“. */
   clearable: number
+}
+
+/** Hromadná akce nad úlohami fronty (POST /admin/optimization/jobs/bulk). */
+export type OptimizeBulkAction = OptimizeJobAction
+
+export interface OptimizeBulkRequest {
+  action: OptimizeBulkAction
+  job_ids?: string[]
+  /** Místo výčtu: všechny úlohy podle filtru (originals = pohled Originály). */
+  filter?: { state?: string; q?: string; originals?: boolean }
+}
+
+/** Průběh hromadné akce; poslední zůstává vidět do začátku další. */
+export interface OptimizeBulkStatus {
+  action: OptimizeBulkAction | string
+  total: number
+  done: number
+  /** Úloha mezitím změnila stav a akce u ní nešla. */
+  skipped: number
+  failed: number
+  /** Prvních 20 chyb. */
+  errors: { job_id: string; title: string; error: string }[]
+  running: boolean
+  cancelled: boolean
+  started_at: string
+  finished_at?: string
 }
 
 /** Filtr výpisu fronty. */
@@ -1044,6 +1072,8 @@ export interface OptimizeOriginals {
   total_size: number
   result_size: number
   disks: { library_id: string; name: string; free: number; total: number }[]
+  /** Poslední hromadná akce (průběh obnovy či mazání). */
+  bulk?: OptimizeBulkStatus
 }
 
 // ---- statistika sledování (GET /sceniter/admin/watching) ----

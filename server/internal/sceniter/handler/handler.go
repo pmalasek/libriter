@@ -199,6 +199,8 @@ func (h *Handler) Routes(r chi.Router) {
 					r.Get("/admin/optimization/jobs", h.OptimizationJobs)
 					r.Post("/admin/optimization/jobs", h.EnqueueOptimization)
 					r.Post("/admin/optimization/jobs/clear", h.ClearOptimizationJobs)
+					r.Post("/admin/optimization/jobs/bulk", h.BulkOptimizationJobs)
+					r.Post("/admin/optimization/jobs/bulk/cancel", h.CancelBulkOptimization)
 					r.Post("/admin/optimization/jobs/{id}/{action}", h.OptimizationJobAction)
 					r.Get("/admin/optimization/originals", h.OptimizationOriginals)
 					r.Put("/admin/optimization/settings", h.SaveOptimizationSettings)
