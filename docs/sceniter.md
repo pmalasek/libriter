@@ -37,11 +37,14 @@ Všechny proměnné:
 | `TRANSCODE_MAX_LIGHT_SESSIONS` | `8` | Kolik přebalení a převodů samotného zvuku smí běžet najednou (obraz se jen kopíruje). Má vlastní strop, aby lehká přehrání neblokovala plný převod a naopak. |
 | `TRANSCODE_IDLE_SECONDS` | `60` | Převod, na který nikdo nesáhl, se ukončí a smaže. |
 | `TRANSCODE_MAX_HEIGHT` | `1080` | Strop výšky obrazu při plném převodu. |
-| `OPTIMIZE_ENABLED` | `false` | Fronta trvalých převodů do cílového formátu, viz [Optimalizace knihovny](#optimalizace-knihovny). Vypnutá fronta úlohy přijme, ale nespustí. |
-| `OPTIMIZE_WINDOW` | `00:00-06:00` | Kdy smí fronta převádět (místní čas, `HH:MM-HH:MM`, může přes půlnoc). Mimo okno se běžící převod pozastaví. |
 | `OPTIMIZE_NICE` | `19` | Priorita procesu FFmpeg fronty (`nice`). |
 | `OPTIMIZE_THREADS` | `0` | Vlákna x264 pro frontu; `0` = automaticky. |
 | `OPTIMIZE_MAX_LOAD` | `0` | Pozastavit frontu při zátěži (load average na jádro) nad touto hodnotou; `0` = nehlídat. |
+
+Zapnutí fronty převodů a její časové okno se nastavují v administraci
+(**Optimalizace → Fronta převodů**), ne v `.env`; viz
+[Fronta převodů](#fronta-převodů). Dřívější `OPTIMIZE_ENABLED`
+a `OPTIMIZE_WINDOW` server ignoruje a při startu na ně upozorní.
 | `LIBRITER_HOST`, `SCENITER_HOST` | – | Hosty webů (čárkou oddělené). |
 | `DEFAULT_PRODUCT` | `libriter` | Web pro ostatní hosty (IP adresa, localhost). |
 
@@ -314,18 +317,34 @@ jsou k ruční kontrole.
   pro jednotlivé klienty před a po převodu, minutami převodu za 90 dní
   a velikostí. Cíl *Kompatibilita i místo* (výchozí), *Jen kompatibilita*
   nebo *Jen úspora místa*; filtry knihovna, druh, doporučení, operace,
-  priorita, klient, 5.1 a hledání. Řazení: nejdřív soubory, které server
-  převádí nejvíc. Zaškrtnuté soubory nebo všechny podle filtru jde
-  **zařadit do fronty**; uloží se plán a profil platný v tu chvíli.
-  Soubory k ruční kontrole, bez potřeby převodu, už zařazené nebo ve složce
-  bez zápisu se přeskočí (souhrn ukáže proč).
-- **Fronta převodů** – stav fronty (zapnutá, okno, proč stojí), úlohy
-  s postupem, rychlostí, odhadem dokončení, velikostmi a chybou. Akce
-  pozastavit, pokračovat, zrušit, zkusit znovu, obnovit originál.
-  **Vyčistit dokončené** smaže z fronty zrušené, chybné, obnovené a hotové
-  úlohy bez originálu; hotové s originálem zůstanou kvůli obnově.
-- **Originály** – nahrazené originály s velikostmi a skutečně volným místem
-  v každé knihovně; obnovit, nebo ručně smazat (nevratné). Nic se nemaže samo.
+  priorita, klient, 5.1 a hledání. Řazení: k převodu podle **priority**
+  (viz [Priorita převodů](#priorita-převodů)), pak k ruční kontrole, nakonec
+  vyhovující. Zaškrtnuté soubory nebo všechny podle filtru jde **zařadit do
+  fronty**; uloží se plán, profil a priorita platné v tu chvíli. Soubory
+  k ruční kontrole, bez potřeby převodu, už zařazené nebo v knihovně bez
+  zápisu se přeskočí (souhrn ukáže proč). Pohled **Podle seriálu** sečte
+  díly po seriálech (díly k převodu, ve frontě, velikost, minuty převodu,
+  součet priorit); **Zařadit** zařadí celý seriál, kliknutí na název ukáže
+  jeho díly.
+- **Fronta převodů** – nastavení fronty (zapnutí a časové okno), stav (proč
+  stojí), počty podle stavu a odhad: kolik souborů čeká, jak dlouho převod
+  zabere a kolik nocí v okně. Úlohy po stránkách s filtrem stavu
+  a hledáním, s prioritou, odhadem doby, postupem, rychlostí a chybou. Akce
+  spustit hned, pozastavit, pokračovat, zrušit, zkusit znovu, obnovit
+  originál – u jedné úlohy i hromadně. **Vyčistit dokončené** smaže z fronty
+  zrušené, chybné, obnovené a hotové úlohy bez originálu; hotové
+  s originálem zůstanou kvůli obnově.
+- **Originály** – nahrazené originály po stránkách s hledáním, součty za
+  celý filtr a skutečně volné místo v každé knihovně; obnovit, nebo smazat
+  (nevratné) – jednotlivě i hromadně. Nic se nemaže samo.
+
+Hromadné akce: zaškrtnout úlohy, celou stránku, nebo **vybrat vše podle
+filtru** (i na dalších stránkách). Dávku provádí server na pozadí – obnova
+stovek originálů přesouvá soubory a trvá déle, než vydrží jeden požadavek.
+Naráz běží jedna dávka; nad seznamem je vidět postup, přeskočené úlohy
+(mezitím v jiném stavu), prvních 20 chyb a tlačítko **Zastavit**, které
+dávku ukončí po rozpracované položce. Obnova, mazání originálů a zrušení
+se potvrzují; mazání ukáže počet a velikost.
 
 Tlačítko **Profily převodu** upraví cílové rozměry, CRF, rychlost x264
 a datový tok sterea pro filmy a díly, celkově nebo pro jednu knihovnu.
@@ -333,9 +352,24 @@ Změna profilu nic nespustí, platí pro soubory zařazené později.
 
 ### Fronta převodů
 
-Fronta (`sc_optimize_jobs`) převádí jeden soubor najednou s nízkou prioritou
-v okně `OPTIMIZE_WINDOW`. Pozastaví FFmpeg (SIGSTOP) mimo okno, při živém
-plném převodu pro přehrávání nebo při zátěži nad `OPTIMIZE_MAX_LOAD`.
+Fronta (`sc_optimize_jobs`) převádí jeden soubor najednou s nízkou prioritou.
+**Zapnutí a denní časové okno** (od–do, místní čas serveru, může přes
+půlnoc; stejné časy = kdykoli) se nastavují nahoře v pohledu Fronta
+převodů a platí hned, bez restartu. Ukládají se do společné tabulky
+`settings` pod klíčem `sceniter.optimize_queue`; bez záznamu platí vypnuto
+a 00:00–06:00. Vypnutá fronta úlohy přijme, ale nespustí.
+
+FFmpeg se pozastaví (SIGSTOP) mimo okno, při vypnutí fronty, při živém plném
+převodu pro přehrávání nebo při zátěži nad `OPTIMIZE_MAX_LOAD`. Rozběhnutý
+převod se po konci okna pozastaví a v dalším okně pokračuje.
+
+**Spustit hned** (vynucení) převede úlohu i mimo okno a při vypnuté frontě;
+vynucené úlohy jdou na řadu první a hotovou vynucenou úlohu fronta vymění
+i při vypnutí. Živý převod při přehrávání a zátěž ji dál pozastaví.
+Pozastavení, zrušení a opakování vynucení zruší.
+
+Pořadí: vynucené, pak podle priority, pak podle času zařazení.
+
 Postup úlohy:
 
 1. ověří, že se zdroj nezměnil (cesta, velikost, mtime) a do složky jde zapsat,
@@ -357,11 +391,45 @@ stejnou cestou: převedený soubor a vyjmuté titulky do koše `.trash`, origin�
 zpět, soubor se znovu načte. Pozastavení běžící úlohy převod zahodí a po
 pokračování začne od začátku.
 
-Postup nasazení: nasadit s `OPTIMIZE_ENABLED=false` (statistiky, doporučení
-a 5.1 fungují hned), ověřit 5.1 na skutečné Google TV i Apple TV, pak
-zapnout frontu a převést pilotní desítky souborů. Návrat při potížích:
-`OPTIMIZE_ENABLED=false` a restart; nedokončené výměny se vrátí, originály
-zůstávají v `.originals`.
+Postup nasazení: po nasazení je fronta vypnutá (statistiky, doporučení a 5.1
+fungují hned), ověřit 5.1 na skutečné Google TV i Apple TV, pak frontu zapnout
+v administraci a převést pilotní desítky souborů. Návrat při potížích:
+vypnout frontu přepínačem (bez restartu) – běžící převod se pozastaví;
+nedokončené výměny se po restartu vrátí, originály zůstávají v `.originals`
+a jde je hromadně obnovit.
+
+### Priorita převodů
+
+Každý soubor k převodu má **prioritu = přínos / cena** (číslo v seznamu
+a ve frontě, v popisku rozpad):
+
+- **Přínos** – kolik živé práce serveru převod ušetří, ve vážených
+  sekundách:
+  - historie přehrávání za 90 dní: převod obrazu × 1, převod zvuku × 0,2,
+    přebalení × 0,05,
+  - zájem bez historie – odhad jednoho zhlédnutí v nejdražším dnešním
+    režimu: rozkoukaný titul (nebo seriál sledovaný za 60 dní) × 1,
+    v seznamu „Chci vidět“ × 0,6, přidaný za 30 dní × 0,4,
+  - technický základ podle počtu klientů, kteří soubor nehrají přímo,
+  - nakonec malá váha za ušetřené místo.
+- **Cena** – odhad doby převodu: délka / rychlost; nové kódování obrazu podle
+  počtu pixelů výstupu, přebalení a zvuk zlomek. Rychlosti se kalibrují
+  z dokončených úloh (medián, od tří převodů), do té doby platí výchozí
+  (1,2× pro 720p, 40× bez kódování obrazu).
+
+Rychlé výhry (přebalení nebo zvuk často převáděného titulu) tak jdou první,
+úspora místa nakonec. Priorita a odhad doby se uloží při zařazení a fronta je
+každých 30 minut přepočítá podle aktuálních statistik (plán úlohy zůstává).
+Stejné odhady dávají souhrn fronty „čeká N souborů, převod ~X, ~M nocí“.
+
+Výkon pro velké knihovny: analýza celé knihovny se drží v paměti (pro každý
+cíl) a zneplatní ji změna knihovny, uložení profilu nebo výměna či obnova
+souboru; statistiky a zájem se obnoví nejpozději po 10 minutách. Filtry,
+řazení a stránkování běží nad ní. Fronta a Originály se stránkují
+v databázi, výpis fronty neposílá plány, zařazení zapisuje po dávkách
+v transakcích a zápis do knihovny ověří jednou. Orientačně při 10 000
+souborech: první analýza ~0,2 s, stránka z cache ~10 ms, stránka fronty
+s 9 000 úlohami ~10 ms.
 
 ## API
 
@@ -408,10 +476,14 @@ Vše pod `/api/v1/sceniter`. Přehrávací cesty nesou streamovací token v adre
 | `GET /admin/playback-stats?days=30&library=` | admin | Statistiky přehrávání podle klienta a režimu, nejčastěji převáděné soubory |
 | `GET /admin/optimization?goal=&library=&kind=&action=&operation=&priority=&client=&surround=&q=&page=` | admin | Doporučení převodu s počty (jen čtení) |
 | `GET\|PUT /admin/optimization/profiles` | admin | Profily převodu; `PUT {kind, library_id?, show_id?, profile}`, `profile: null` přepis smaže |
-| `GET /admin/optimization/jobs`, `POST /admin/optimization/jobs?<filtry>` `{media_ids, all}` | admin | Fronta a její stav; zařazení vybraných nebo všech podle filtru (503 = fronta není k dispozici) |
+| `GET /admin/optimization/shows?<filtry>&page=` | admin | Doporučení po seriálech (díly, k převodu, ve frontě, velikost, priorita) |
+| `GET /admin/optimization/jobs?state=&q=&page=&per_page=`, `POST /admin/optimization/jobs?<filtry>` `{media_ids, all}` | admin | Stránka fronty bez plánů, stav (`status`, i `bulk`), počty, odhad (`summary`) a `clearable`; zařazení vybraných nebo všech podle filtru (503 = fronta není k dispozici) |
+| `PUT /admin/optimization/settings` `{enabled, window_start, window_end}` | admin | Zapnutí fronty a časové okno (`HH:MM`); platí hned |
+| `POST /admin/optimization/jobs/bulk` `{action, job_ids}` nebo `{action, filter: {state, q, originals}}` | admin | Hromadná akce na pozadí → 202 `{total}`; průběh ve `status.bulk`; 409 = jiná dávka běží |
+| `POST /admin/optimization/jobs/bulk/cancel` | admin | Zastaví hromadnou akci po rozpracované položce |
 | `POST /admin/optimization/jobs/{id}/{pause\|resume\|cancel\|retry\|force\|restore\|delete_original}` | admin | Akce nad úlohou (409 = v tomto stavu nejde) |
 | `POST /admin/optimization/jobs/clear` | admin | Smaže dokončené úlohy (zrušené, chybné, obnovené, hotové bez originálu) → `{removed}` |
-| `GET /admin/optimization/originals` | admin | Uložené originály a volné místo po knihovnách |
+| `GET /admin/optimization/originals?q=&page=&per_page=` | admin | Stránka originálů, součty za filtr, volné místo po knihovnách, poslední hromadná akce |
 | `GET /admin/watching/{userId}?days=90` | admin | Sledování jednoho uživatele po dnech: titul (u epizody seriál, řada a díl), sekundy, první a poslední čas |
 
 Poměr stran nastavený uživatelem se ukládá zvlášť pro každého

@@ -2,8 +2,16 @@
 
 Stav k 13. 12. 2026 – etapy 1–5 jsou v kódu (popis provozu
 v [sceniter.md](sceniter.md#optimalizace-knihovny)). Fronta převodů je po
-nasazení vypnutá (`OPTIMIZE_ENABLED=false`) a zapne se až po ověření zvuku
-5.1 na skutečných TV a pilotu na kopiích. Nezaškrtnuté body níže zbývají.
+nasazení vypnutá a zapne se v administraci (zapnutí a časové okno už nejsou
+v `.env`) až po ověření zvuku 5.1 na skutečných TV a pilotu na kopiích.
+Nezaškrtnuté body níže zbývají.
+
+Doplněno 13. 12. 2026 pro knihovny s tisíci soubory: priorita převodu
+přínos / cena (živá práce serveru, kterou převod ušetří, proti odhadu doby
+převodu – [popis](sceniter.md#priorita-převodů)), vynucení úlohy mimo okno,
+hromadné obnovení a mazání originálů a hromadné akce ve frontě (dávka na
+pozadí), stránkování a cache analýzy, pohled po seriálech, vyčištění
+dokončených úloh a převod HDR na SDR tone mappingem.
 
 Rozhodnutí z 12. 12. 2026:
 
@@ -190,7 +198,8 @@ navrhovat znovu stejný převod ani přidat duplicitní stopy.
   dokončení, velikosti a chyby. Po restartu rozpracovaný výstup znovu ověřit
   nebo vytvořit od začátku.
 - [x] Navržený výchozí provoz je jedna úloha s nízkou prioritou v okně
-  00:00–06:00 místního času. Živé přehrávání má přednost. Při vysoké zátěži
+  00:00–06:00 místního času (okno a zapnutí v administraci; vynucená úloha
+  běží kdykoli). Živé přehrávání má přednost. Při vysoké zátěži
   nebo potřebě živého převodu pozastavit dávku. U knihoven bez zápisu
   ponechat jen analýzu.
 - [ ] Hlídání prostoru před převodem (výstup, záloha i rezerva). Zatím
