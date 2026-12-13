@@ -193,6 +193,10 @@ type OptimizeItem struct {
 	Version string `json:"version"`
 	// Score je priorita převodu (přínos / cena) s rozpadem.
 	Score optimize.Score `json:"score"`
+	// ForcePlan je plán „Převést i tak“ u souboru k ruční kontrole: se
+	// souhlasem se ztrátou (obrázkové titulky, zvuk nad 5.1). Chybí, když
+	// to nejde (soubor bez údajů) nebo není co převést.
+	ForcePlan *optimize.Plan `json:"force_plan,omitempty"`
 
 	interest optimize.Interest
 }

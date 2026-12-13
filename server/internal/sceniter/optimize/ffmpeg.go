@@ -16,8 +16,17 @@ import (
 // restartu serveru našla výsledek jen podle plánu.
 const OutputName = "out.mp4"
 
-// ExtractName je soubor vyjmutých ASS titulků vložené stopy idx.
-func ExtractName(idx int) string { return fmt.Sprintf("ass-%d.ass", idx) }
+// ExtractName je soubor vyjmutých titulků vložené stopy idx: ASS (op
+// "extract"), nebo PGS (OpExtractSup).
+func ExtractName(idx int, op string) string {
+	if op == OpExtractSup {
+		return fmt.Sprintf("sub-%d.sup", idx)
+	}
+	return fmt.Sprintf("ass-%d.ass", idx)
+}
+
+// extracts řekne, jestli titulky plánu jdou vedle videa.
+func extracts(op string) bool { return op == "extract" || op == OpExtractSup }
 
 // ExternalName je UTF-8 kopie externích titulků (vstup převodu).
 func ExternalName(id uuid.UUID, format string) string {
@@ -195,23 +204,27 @@ func dispositions(d []string) string {
 	return strings.Join(d, "+")
 }
 
-// ExtractCommand sestaví příkaz, který vyjme vloženou ASS/SSA stopu idx do
-// souboru WorkDir/ass-<idx>.ass.
-func ExtractCommand(source string, idx int, workDir string) []string {
+// ExtractCommand sestaví příkaz, který vyjme vloženou stopu idx do souboru
+// WorkDir/ExtractName: ASS/SSA jako ASS, PGS beze změny jako .sup.
+func ExtractCommand(source string, idx int, op, workDir string) []string {
+	codec, format := "ass", "ass"
+	if op == OpExtractSup {
+		codec, format = "copy", "sup"
+	}
 	return []string{"-nostdin", "-hide_banner", "-loglevel", "error", "-y",
 		"-protocol_whitelist", "file", "-i", source,
-		"-map", "0:" + strconv.Itoa(idx), "-c:s", "ass", "-f", "ass", filepath.Join(workDir, ExtractName(idx))}
+		"-map", "0:" + strconv.Itoa(idx), "-c:s", codec, "-f", format, filepath.Join(workDir, ExtractName(idx, op))}
 }
 
 // Extracted vrátí titulky, které plán vyjímá vedle videa (pro výměnu).
 func Extracted(plan Plan, workDir string) []scanner.ExtractedSub {
 	var out []scanner.ExtractedSub
 	for _, s := range plan.Subtitles {
-		if s.Op != "extract" || s.Source == nil {
+		if !extracts(s.Op) || s.Source == nil {
 			continue
 		}
 		out = append(out, scanner.ExtractedSub{
-			File:     filepath.Join(workDir, ExtractName(*s.Source)),
+			File:     filepath.Join(workDir, ExtractName(*s.Source, s.Op)),
 			Language: scanner.NormalizeLanguage(deref(s.Language)),
 			Forced:   s.Forced,
 		})

@@ -111,6 +111,9 @@ type AudioChoice struct {
 // Obrázkové (hdmv_pgs_subtitle, dvd_subtitle) by se musely vypálit do obrazu.
 var textSubtitleCodecs = []string{"subrip", "srt", "ass", "ssa", "mov_text", "webvtt", "text"}
 
+// textSubtitleFormats jsou externí titulky, které umí Subtitles.External.
+var textSubtitleFormats = []string{"srt", "vtt", "ass"}
+
 // SubtitleOption je titulková stopa, kterou může klient zobrazit.
 type SubtitleOption struct {
 	// Key je „s<index streamu>“ u vložených, „x<uuid>“ u externích titulků.
@@ -250,6 +253,11 @@ func DecideAudio(mf model.MediaFile, p Profile, want AudioChoice) Decision {
 		}
 	}
 	for _, x := range mf.Subtitles {
+		// Obrázkové (.sup, VobSub .sub) převést do WebVTT nejde – patří
+		// jiným přehrávačům, Sceniter je nenabízí.
+		if !slices.Contains(textSubtitleFormats, x.Format) {
+			continue
+		}
 		d.Subtitles = append(d.Subtitles, SubtitleOption{Key: "x" + x.ID.String(),
 			Language: x.Language, Forced: x.IsForced, External: true})
 	}

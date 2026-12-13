@@ -2,12 +2,16 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
+
+	"mediater/internal/sceniter/model"
 	"mediater/internal/sceniter/optimize"
 	"mediater/internal/sceniter/scanner"
 	"mediater/internal/sceniter/storage"
@@ -197,5 +201,59 @@ func TestEnqueueBatchesAndScores(t *testing.T) {
 	}
 	if _, g, ok := o.cache.get(""); ok || g == gen {
 		t.Fatal("uložení profilu nezneplatnilo cache")
+	}
+}
+
+// „Převést i tak“: soubor k ruční kontrole (PGS titulky) má plán se
+// souhlasem se ztrátou; bez accept_loss se přeskočí, s ním se zařadí
+// s tímto plánem.
+func TestEnqueueAcceptLoss(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	pgs, lang := "hdmv_pgs_subtitle", "cs"
+	p := probeOf("matroska", "h264", 1280, 720, aud(1, "ac3", 6),
+		model.Stream{Index: 2, Kind: "subtitle", Codec: &pgs, Language: &lang})
+	p.PixFmt = "yuv420p10le"
+	id := e.mediaWith(t, "Titanic", "Filmy/Titanic.mkv", p)
+	root := t.TempDir()
+	os.MkdirAll(filepath.Join(root, "Filmy"), 0o755)
+	queue := optimize.NewRunner(optimize.QueueConfig{}, e.store, scanner.New(root, e.store), nil)
+	o := NewOptimization(e.store).WithQueue(queue, scanner.New(root, e.store))
+
+	list, err := o.List(ctx, OptimizeQuery{Action: "review"})
+	if err != nil || list.Total != 1 {
+		t.Fatalf("k ruční kontrole: %v %+v", err, list)
+	}
+	fp := list.Items[0].ForcePlan
+	if fp == nil || fp.Action != optimize.ActionConvert || fp.Subtitles[0].Op != optimize.OpExtractSup {
+		t.Fatalf("plán převést i tak: %+v", fp)
+	}
+
+	res, err := o.Enqueue(ctx, OptimizeQuery{}, EnqueueRequest{MediaIDs: []uuid.UUID{id}}, e.userID)
+	if err != nil || res.Queued != 0 || res.Skipped[SkipReview] != 1 {
+		t.Fatalf("bez souhlasu: %v %+v", err, res)
+	}
+	res, err = o.Enqueue(ctx, OptimizeQuery{}, EnqueueRequest{MediaIDs: []uuid.UUID{id}, AcceptLoss: true}, e.userID)
+	if err != nil || res.Queued != 1 {
+		t.Fatalf("se souhlasem: %v %+v", err, res)
+	}
+	jobs, err := o.Jobs(ctx, JobsQuery{PerPage: 10})
+	if err != nil || jobs.Total != 1 || jobs.Jobs[0].Score <= 0 {
+		t.Fatalf("fronta: %v %+v", err, jobs)
+	}
+	job, err := e.store.GetOptimizeJob(ctx, jobs.Jobs[0].ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var plan optimize.Plan
+	if err := json.Unmarshal(job.Plan, &plan); err != nil {
+		t.Fatal(err)
+	}
+	if plan.Action != optimize.ActionConvert || plan.Subtitles[0].Op != optimize.OpExtractSup || plan.Video.Op != optimize.OpEncode {
+		t.Fatalf("uložený plán: %+v", plan)
+	}
+	// Zařazený soubor už mezi doporučeními (ani k ruční kontrole) není.
+	if list, err := o.List(ctx, OptimizeQuery{Action: "review"}); err != nil || list.Total != 0 || list.Queued != 1 {
+		t.Fatalf("po zařazení: %v %+v", err, list)
 	}
 }

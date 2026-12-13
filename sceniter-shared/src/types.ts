@@ -767,7 +767,8 @@ export interface OptimizeAudioPlan {
 export interface OptimizeSubtitlePlan {
   source?: number
   external?: string
-  op: 'mov_text' | 'extract'
+  /** mov_text = vložit do MP4, extract = ASS vedle videa, extract_sup = PGS vedle videa (.sup). */
+  op: 'mov_text' | 'extract' | 'extract_sup'
   language?: string
   title?: string
   forced: boolean
@@ -830,6 +831,8 @@ export interface OptimizeItem {
   subtitles: OptimizeTrack[]
   surround: boolean
   plan: OptimizePlan
+  /** Plán „Převést i tak“ u souboru k ruční kontrole (se souhlasem se ztrátou). */
+  force_plan?: OptimizePlan
   profile: OptimizeProfile
   usage: {
     plays: number

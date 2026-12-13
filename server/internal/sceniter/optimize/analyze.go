@@ -55,6 +55,7 @@ const (
 	ReasonAudioOrder    = "audio_order"    // kompatibilní stopa není první
 	ReasonDTS           = "dts"            // DTS → AC3 5.1 (ztrátové)
 	ReasonExtractASS    = "extract_ass"    // ASS titulky půjdou vedle videa
+	ReasonExtractSup    = "extract_sup"    // PGS titulky půjdou vedle videa (.sup)
 	ReasonEmbedSubs     = "embed_subs"     // textové titulky se vloží do MP4
 )
 
@@ -64,6 +65,9 @@ const (
 	OpAAC    = "aac"
 	OpAC3    = "ac3"
 	OpEncode = "encode"
+	// OpExtractSup: titulky PGS se vyjmou vedle videa jako .sup (bez
+	// převodu); textové jsou "mov_text" (vložit) a ASS "extract".
+	OpExtractSup = "extract_sup"
 )
 
 // VideoPlan popisuje obraz výstupu.
@@ -163,6 +167,7 @@ var (
 	// Stereo, které přehraje každý klient včetně prohlížečů.
 	universalAudio = []string{"aac", "mp3"}
 	textSubs       = []string{"subrip", "srt", "mov_text", "webvtt", "text"}
+	pgsCodec       = "hdmv_pgs_subtitle"
 	assSubs        = []string{"ass", "ssa"}
 	hdrTransfers   = []string{"smpte2084", "arib-std-b67"}
 	interlaced     = []string{"tt", "bb", "tb", "bt"}
@@ -186,6 +191,27 @@ func intOr(p *int, def int) int {
 // formátu podle profilu. lang je preferovaný jazyk zvuku (jazyk knihovny),
 // který rozhoduje o první stopě, když soubor nemá výchozí.
 func Analyze(mf model.MediaFile, p Profile, lang string) Plan {
+	return AnalyzeWith(mf, p, lang, Options{})
+}
+
+// Options mění rozbor souboru.
+type Options struct {
+	// AcceptLoss: správce přijal ztrátu („Převést i tak“) – obrázkové
+	// titulky a zvuk nad 5.1 nejsou důvodem k ruční kontrole. PGS se vyjme
+	// vedle videa (.sup), ostatní obrázkové titulky (VobSub) se zahodí, zvuk
+	// nad 5.1 a TrueHD se převede na AC3 5.1. Soubor bez údajů zůstává
+	// k ruční kontrole.
+	AcceptLoss bool
+}
+
+// Ztráty, které plán s AcceptLoss přijímá (Plan.Lossy).
+const (
+	LossImageSubs = "image_subs" // obrázkové titulky se zahodí
+	LossSurround  = "surround"   // 7.1 / Atmos / TrueHD → AC3 5.1
+)
+
+// AnalyzeWith je Analyze s volbami.
+func AnalyzeWith(mf model.MediaFile, p Profile, lang string, opts Options) Plan {
 	plan := Plan{Container: "mp4", Reasons: []string{}, Lossy: []string{}, Audio: []AudioPlan{},
 		Subtitles: []SubtitlePlan{}, Before: Modes(mf), After: map[string]string{}}
 	plan.Priority = priorityFromModes(plan.Before)
@@ -220,17 +246,25 @@ func Analyze(mf model.MediaFile, p Profile, lang string) Plan {
 	if t := deref(mf.ColorTransfer); slices.Contains(hdrTransfers, t) {
 		hdr = t
 	}
+	// Obrázkové titulky a zvuk nad 5.1 bez ztráty převést nejde: bez
+	// souhlasu jdou k ruční kontrole, se souhlasem jsou jen důvodem.
+	flag := func(reason string) {
+		if opts.AcceptLoss {
+			plan.Reasons = append(plan.Reasons, reason)
+		} else {
+			review = append(review, reason)
+		}
+	}
 	for _, s := range subs {
 		c := deref(s.Codec)
 		if !slices.Contains(textSubs, c) && !slices.Contains(assSubs, c) {
-			review = append(review, ReasonImageSubs)
+			flag(ReasonImageSubs)
 			break
 		}
 	}
 	for _, a := range audios {
-		c, prof := deref(a.Codec), strings.ToLower(deref(a.Profile))
-		if intOr(a.Channels, 2) > 6 || c == "truehd" || strings.Contains(prof, "atmos") || strings.Contains(prof, "joc") {
-			review = append(review, ReasonSurround71)
+		if surround71(a) {
+			flag(ReasonSurround71)
 			break
 		}
 	}
@@ -286,11 +320,14 @@ func Analyze(mf model.MediaFile, p Profile, lang string) Plan {
 	}
 
 	// ---- zvuk ----
-	audioPlans, audioReasons, dts := planAudio(audios, p, lang)
+	audioPlans, audioReasons, dts, downmixed := planAudio(audios, p, lang, opts.AcceptLoss)
 	plan.Audio = audioPlans
 	plan.Reasons = append(plan.Reasons, audioReasons...)
 	if dts {
 		plan.Lossy = append(plan.Lossy, "dts")
+	}
+	if downmixed {
+		plan.Lossy = append(plan.Lossy, LossSurround)
 	}
 
 	// ---- titulky ----
@@ -307,7 +344,15 @@ func Analyze(mf model.MediaFile, p Profile, lang string) Plan {
 		case slices.Contains(assSubs, c):
 			sp.Op = "extract"
 			plan.Reasons = append(plan.Reasons, ReasonExtractASS)
+		case c == pgsCodec && opts.AcceptLoss:
+			sp.Op = OpExtractSup
+			if !slices.Contains(plan.Reasons, ReasonExtractSup) {
+				plan.Reasons = append(plan.Reasons, ReasonExtractSup)
+			}
 		default:
+			if opts.AcceptLoss && !slices.Contains(plan.Lossy, LossImageSubs) {
+				plan.Lossy = append(plan.Lossy, LossImageSubs)
+			}
 			continue
 		}
 		plan.Subtitles = append(plan.Subtitles, sp)
@@ -326,7 +371,8 @@ func Analyze(mf model.MediaFile, p Profile, lang string) Plan {
 	// Cíl „jen úspora“ převádí jen kvůli velikosti; obal, zvuk a titulky se
 	// upraví, když se soubor převádí tak jako tak.
 	work := encode || p.Goal != GoalSpace && (slices.Contains(plan.Reasons, ReasonContainer) ||
-		len(audioReasons) > 0 || slices.Contains(plan.Reasons, ReasonExtractASS))
+		len(audioReasons) > 0 || slices.Contains(plan.Reasons, ReasonExtractASS) ||
+		slices.Contains(plan.Reasons, ReasonExtractSup))
 	if work && embedExternal {
 		// Externí titulky samy o sobě převod nevyvolají; když se soubor
 		// převádí, vloží se.
@@ -432,15 +478,25 @@ func fitBox(w, h, maxW, maxH int) (int, int) {
 	return even(float64(w) * scale), even(float64(h) * scale)
 }
 
+// surround71 řekne, jestli stopa má víc než 5.1 nebo objektový zvuk
+// (TrueHD, Atmos, E-AC3 JOC) – ten se bez ztráty převést nedá.
+func surround71(a model.Stream) bool {
+	c, prof := deref(a.Codec), strings.ToLower(deref(a.Profile))
+	return intOr(a.Channels, 2) > 6 || c == "truehd" || strings.Contains(prof, "atmos") || strings.Contains(prof, "joc")
+}
+
 // planAudio sestaví zvukové stopy výstupu. Pro každý jazyk zajistí stereo,
 // které přehraje každý klient, a ponechá prostorový zvuk. První a výchozí je
-// stereo preferovaného jazyka. Vrací důvody a příznak převodu DTS.
-func planAudio(audios []model.Stream, p Profile, prefLang string) ([]AudioPlan, []string, bool) {
+// stereo preferovaného jazyka. downmix = zvuk nad 5.1 převést na AC3 5.1
+// i u kodeku, který by šel zkopírovat. Vrací důvody, příznak převodu DTS
+// a příznak převodu zvuku nad 5.1.
+func planAudio(audios []model.Stream, p Profile, prefLang string, downmix bool) ([]AudioPlan, []string, bool, bool) {
 	if len(audios) == 0 {
-		return []AudioPlan{}, nil, false
+		return []AudioPlan{}, nil, false, false
 	}
 	reasons := []string{}
 	dts := false
+	downmixed := false
 	add := func(r string) {
 		if !slices.Contains(reasons, r) {
 			reasons = append(reasons, r)
@@ -454,14 +510,18 @@ func planAudio(audios []model.Stream, p Profile, prefLang string) ([]AudioPlan, 
 		ap := AudioPlan{Source: a.Index, Op: OpCopy, Codec: c, Channels: ch, Language: a.Language, Title: a.Title,
 			Comment: a.IsComment, VisualI: a.IsVisualImpaired}
 		switch {
-		case slices.Contains(copyAudio, c):
+		case slices.Contains(copyAudio, c) && !(downmix && ch > 6):
 		case ch >= 6:
-			// DTS, FLAC či PCM 5.1 → AC3 5.1 pro TV.
+			// DTS, FLAC či PCM 5.1 → AC3 5.1 pro TV; 7.1 a TrueHD jen se
+			// souhlasem se ztrátou (jinak jde soubor k ruční kontrole).
 			ap.Op, ap.Codec, ap.Channels, ap.Bitrate = OpAC3, "ac3", 6, 640
 			add(ReasonAudioCodec)
 			if c == "dts" {
 				dts = true
 				add(ReasonDTS)
+			}
+			if downmix && surround71(a) {
+				downmixed = true
 			}
 		default:
 			ap.Op, ap.Codec, ap.Channels, ap.Bitrate = OpAAC, "aac", min(ch, 2), p.StereoBitrate
@@ -551,7 +611,7 @@ func planAudio(audios []model.Stream, p Profile, prefLang string) ([]AudioPlan, 
 	if len(reasons) == 0 && len(out) > 0 && (out[0].Source != audios[0].Index || out[0].Added) {
 		add(ReasonAudioOrder)
 	}
-	return out, reasons, dts
+	return out, reasons, dts, downmixed
 }
 
 // Output popíše soubor, který převod podle plánu vytvoří – pro porovnání

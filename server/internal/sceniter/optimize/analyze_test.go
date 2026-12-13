@@ -2,6 +2,7 @@ package optimize
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -251,4 +252,105 @@ func itoa(n int) string {
 		return string(rune('0' + n))
 	}
 	return itoa(n/10) + string(rune('0'+n%10))
+}
+
+// „Převést i tak“: se souhlasem se ztrátou jdou obrázkové titulky a zvuk nad
+// 5.1 převést; výsledek už nic nenavrhne. Bez souhlasu zůstává ruční
+// kontrola, soubor bez údajů ji má vždy.
+func TestAnalyzeAcceptLoss(t *testing.T) {
+	movie := DefaultProfile(model.KindMovie)
+	accept := Options{AcceptLoss: true}
+	cases := []struct {
+		name      string
+		mf        model.MediaFile
+		lossy     []string
+		reasons   []string
+		subs      []string // op titulků v plánu
+		audio     []string
+		subsAfter int // vložených titulků ve výsledku
+	}{
+		{name: "Titanic: 10bit H.264, PGS i SRT",
+			mf: file(src{container: "matroska", codec: "h264", pix: "yuv420p10le", w: 1280, h: 720, streams: []model.Stream{
+				audio(1, "ac3", 2, "cs", true), audio(2, "ac3", 6, "en", false),
+				sub(3, "hdmv_pgs_subtitle", "cs"), sub(4, "subrip", "cs"), sub(5, "hdmv_pgs_subtitle", "en")}}),
+			lossy: []string{"video"}, reasons: []string{ReasonImageSubs, ReasonExtractSup, ReasonVideoCodec},
+			subs: []string{OpExtractSup, "mov_text", OpExtractSup}, audio: []string{"aac/2/aac", "ac3/2/copy", "aac/2/aac", "ac3/6/copy"}, subsAfter: 1},
+		{name: "VobSub se zahodí",
+			mf: file(src{container: "matroska", codec: "h264", w: 1280, h: 720, streams: []model.Stream{
+				audio(1, "aac", 2, "cs", true), sub(2, "dvd_subtitle", "cs")}}),
+			lossy: []string{LossImageSubs}, reasons: []string{ReasonImageSubs, ReasonContainer},
+			subs: []string{}, audio: []string{"aac/2/copy"}},
+		{name: "TrueHD 7.1 → AC3 5.1 a AAC stereo",
+			mf: file(src{container: "matroska", codec: "h264", w: 1280, h: 720, streams: []model.Stream{
+				audio(1, "truehd", 8, "cs", true)}}),
+			lossy: []string{LossSurround}, reasons: []string{ReasonSurround71},
+			subs: []string{}, audio: []string{"aac/2/aac", "ac3/6/ac3"}},
+		{name: "E-AC3 7.1 se také převede na 5.1",
+			mf: file(src{container: "matroska", codec: "h264", w: 1280, h: 720, streams: []model.Stream{
+				audio(1, "eac3", 8, "cs", true)}}),
+			lossy: []string{LossSurround}, reasons: []string{ReasonSurround71},
+			subs: []string{}, audio: []string{"aac/2/aac", "ac3/6/ac3"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			if plan := Analyze(c.mf, movie, "cs"); plan.Action != ActionReview {
+				t.Fatalf("bez souhlasu %s, čekám ruční kontrolu", plan.Action)
+			}
+			plan := AnalyzeWith(c.mf, movie, "cs", accept)
+			if plan.Action != ActionConvert {
+				t.Fatalf("akce %s %v", plan.Action, plan.Reasons)
+			}
+			for _, r := range c.reasons {
+				if !slices.Contains(plan.Reasons, r) {
+					t.Fatalf("chybí důvod %s v %v", r, plan.Reasons)
+				}
+			}
+			if !slices.Equal(plan.Lossy, c.lossy) {
+				t.Fatalf("ztráty %v, chci %v", plan.Lossy, c.lossy)
+			}
+			subs := []string{}
+			for _, s := range plan.Subtitles {
+				subs = append(subs, s.Op)
+			}
+			if !slices.Equal(subs, c.subs) {
+				t.Fatalf("titulky %v, chci %v", subs, c.subs)
+			}
+			var got []string
+			for _, a := range plan.Audio {
+				got = append(got, a.Codec+"/"+itoa(a.Channels)+"/"+a.Op)
+			}
+			if !slices.Equal(got, c.audio) {
+				t.Fatalf("zvuk %v, chci %v", got, c.audio)
+			}
+			out := Output(c.mf, plan)
+			n := 0
+			for _, s := range out.Streams {
+				if s.Kind == "subtitle" {
+					n++
+				}
+			}
+			if n != c.subsAfter {
+				t.Fatalf("vložených titulků %d, chci %d", n, c.subsAfter)
+			}
+			if again := Analyze(out, movie, "cs"); again.Action != ActionNone {
+				t.Fatalf("druhá analýza: %s %v", again.Action, again.Reasons)
+			}
+			extracted := Extracted(plan, "/w")
+			if len(extracted) != strings.Count(strings.Join(subs, ","), OpExtractSup) {
+				t.Fatalf("vyjmuto %d", len(extracted))
+			}
+			for _, x := range extracted {
+				if !strings.HasSuffix(x.File, ".sup") {
+					t.Fatalf("vyjmuté PGS %s", x.File)
+				}
+			}
+		})
+	}
+
+	// Bez údajů vynutit nejde.
+	mf := file(src{container: "matroska", codec: "h264", w: 1280, h: 720})
+	mf.VideoCodec = nil
+	if plan := AnalyzeWith(mf, movie, "cs", accept); plan.Action != ActionReview || plan.Reasons[0] != ReasonNoProbe {
+		t.Fatalf("bez údajů: %s %v", plan.Action, plan.Reasons)
+	}
 }

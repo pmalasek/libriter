@@ -165,6 +165,12 @@ func (o *Optimization) computeAnalysis(ctx context.Context, goal optimize.Goal) 
 		in := interests[m.ID]
 		item.interest = optimize.Interest{InProgress: in.InProgress, Watchlist: in.Watchlist, Recent: in.Recent}
 		item.Score = scoreOf(item.Plan, item, speeds)
+		if item.Plan.Action == optimize.ActionReview && !slices.Contains(item.Plan.Reasons, optimize.ReasonNoProbe) {
+			fp := optimize.AnalyzeWith(m.MediaFile, p, m.LibraryLanguage, optimize.Options{AcceptLoss: true})
+			if fp.Action == optimize.ActionConvert || fp.Action == optimize.ActionOptional {
+				item.ForcePlan = &fp
+			}
+		}
 		out = append(out, item)
 	}
 	sortItems(out)

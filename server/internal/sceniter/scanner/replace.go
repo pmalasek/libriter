@@ -66,7 +66,7 @@ func TargetPath(rel string) string {
 	return strings.TrimSuffix(rel, path.Ext(rel)) + ".mp4"
 }
 
-// ExtractedSub je titulková stopa vyjmutá převodem do souboru (ASS).
+// ExtractedSub je titulková stopa vyjmutá převodem do souboru (ASS, PGS .sup).
 type ExtractedSub struct {
 	File     string // absolutní cesta v pracovní složce
 	Language string // ISO 639-1 nebo prázdné
@@ -85,7 +85,7 @@ type ReplaceRequest struct {
 	Output string
 	// Probe je ffprobe výsledku (zjištěný při kontrole).
 	Probe *storage.Probe
-	// Extracted jsou vyjmuté ASS titulky, které se položí vedle videa.
+	// Extracted jsou vyjmuté titulky (ASS, .sup), které se položí vedle videa.
 	Extracted []ExtractedSub
 	// EmbedSubs jsou externí titulky (relativní cesty), které převod vložil
 	// do výsledku – přesunou se k originálu do .originals.
@@ -169,9 +169,10 @@ func (s *Scanner) ReplaceFile(ctx context.Context, req ReplaceRequest) error {
 		if x.Forced {
 			name += ".forced"
 		}
-		to := name + ".ass"
+		ext := strings.ToLower(filepath.Ext(x.File)) // .ass nebo .sup
+		to := name + ext
 		for n := 2; taken[to] || exists(s.abs(to)); n++ {
-			to = fmt.Sprintf("%s.%d.ass", name, n)
+			to = fmt.Sprintf("%s.%d%s", name, n, ext)
 		}
 		taken[to] = true
 		moves = append(moves, storage.FileMove{From: s.rel(x.File), To: to, Kind: "extracted"})

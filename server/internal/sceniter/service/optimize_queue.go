@@ -131,6 +131,9 @@ func (o *Optimization) SaveQueueSettings(ctx context.Context, in QueueSettings) 
 type EnqueueRequest struct {
 	MediaIDs []uuid.UUID `json:"media_ids"`
 	All      bool        `json:"all"`
+	// AcceptLoss: soubory k ruční kontrole zařadit s plánem „Převést
+	// i tak“ (správce přijal ztrátu obrázkových titulků a zvuku nad 5.1).
+	AcceptLoss bool `json:"accept_loss"`
 }
 
 // Důvody, proč soubor do fronty nešel.
@@ -168,12 +171,21 @@ func (o *Optimization) Enqueue(ctx context.Context, q OptimizeQuery, req Enqueue
 	res := &EnqueueResult{Skipped: map[string]int{}}
 	writable := map[string]error{}
 	jobs := make([]*storage.OptimizeJob, 0, len(items))
+	var speeds *optimize.Speeds
 	for _, it := range items {
 		switch it.Plan.Action {
 		case optimize.ActionConvert, optimize.ActionOptional:
 		case optimize.ActionReview:
-			res.Skipped[SkipReview]++
-			continue
+			if !req.AcceptLoss || it.ForcePlan == nil {
+				res.Skipped[SkipReview]++
+				continue
+			}
+			if speeds == nil {
+				sp := o.speeds(ctx)
+				speeds = &sp
+			}
+			it.Plan = *it.ForcePlan
+			it.Score = scoreOf(it.Plan, it, *speeds)
 		default:
 			res.Skipped[SkipNotNeeded]++
 			continue

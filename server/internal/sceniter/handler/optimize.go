@@ -184,8 +184,9 @@ func (h *Handler) OptimizationShows(w http.ResponseWriter, r *http.Request) {
 //
 // {media_ids: [...]} zařadí vybrané soubory, {all: true} všechny výsledky
 // filtru z URL (stejné parametry jako GET /admin/optimization). Plán a
-// profil se uloží platné teď; převod běží v časovém okně se zapnutou frontou
-// (nastavení v administraci), vynucená úloha kdykoli.
+// profil se uloží platné teď; převod běží podle rozvrhu se zapnutou frontou
+// (nastavení v administraci), vynucená úloha kdykoli. accept_loss: true
+// zařadí i soubory k ruční kontrole s plánem „Převést i tak“.
 func (h *Handler) EnqueueOptimization(w http.ResponseWriter, r *http.Request) {
 	q, err := optimizeQuery(r.URL.Query())
 	if err != nil {
@@ -201,7 +202,8 @@ func (h *Handler) EnqueueOptimization(w http.ResponseWriter, r *http.Request) {
 	if writeOptimizeError(w, err) {
 		return
 	}
-	details := map[string]any{"queued": res.Queued, "skipped": res.Skipped, "all": req.All, "media_ids": len(req.MediaIDs)}
+	details := map[string]any{"queued": res.Queued, "skipped": res.Skipped, "all": req.All, "media_ids": len(req.MediaIDs),
+		"accept_loss": req.AcceptLoss}
 	if req.All {
 		details["filter"] = r.URL.RawQuery
 	}

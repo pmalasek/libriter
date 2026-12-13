@@ -641,9 +641,9 @@ func (r *Runner) run(ctx context.Context, j *storage.OptimizeJob, a *active) {
 				return
 			}
 			in.External[x.ID] = name
-		case s.Source != nil && s.Op == "extract":
-			if err := r.exec(ctx, a, ExtractCommand(src, *s.Source, workAbs), 0, nil); err != nil {
-				failed(fmt.Errorf("vyjmutí titulků ASS: %w", err))
+		case s.Source != nil && extracts(s.Op):
+			if err := r.exec(ctx, a, ExtractCommand(src, *s.Source, s.Op, workAbs), 0, nil); err != nil {
+				failed(fmt.Errorf("vyjmutí titulků: %w", err))
 				return
 			}
 		}

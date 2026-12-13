@@ -495,10 +495,10 @@ export function useOptimizationJobs(query: OptimizeJobsQuery = {}) {
 export function useEnqueueOptimization() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (p: { filters: OptimizeFilters; media_ids?: string[]; all?: boolean }) =>
+    mutationFn: (p: { filters: OptimizeFilters; media_ids?: string[]; all?: boolean; accept_loss?: boolean }) =>
       apiFetch<OptimizeEnqueueResult>(`${BASE}/admin/optimization/jobs?${optimizeParams(p.filters)}`, {
         method: 'POST',
-        json: { media_ids: p.media_ids ?? [], all: Boolean(p.all) },
+        json: { media_ids: p.media_ids ?? [], all: Boolean(p.all), accept_loss: Boolean(p.accept_loss) },
       }),
     onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.adminOptimization }),
   })

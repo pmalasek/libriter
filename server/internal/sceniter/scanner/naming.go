@@ -21,7 +21,7 @@ var VideoExts = map[string]bool{
 
 // SubtitleExts jsou přípony titulků, které scanner páruje s videem.
 var SubtitleExts = map[string]string{
-	".srt": "srt", ".vtt": "vtt", ".ass": "ass", ".ssa": "ass", ".sub": "sub",
+	".srt": "srt", ".vtt": "vtt", ".ass": "ass", ".ssa": "ass", ".sub": "sub", ".sup": "sup",
 }
 
 // IsVideo řekne, jestli cesta vede na video soubor.

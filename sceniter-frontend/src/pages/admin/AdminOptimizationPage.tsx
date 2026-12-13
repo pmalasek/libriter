@@ -15,6 +15,7 @@ import {
   type OptimizeFilters,
   type OptimizeGoal,
   type OptimizeItem,
+  type OptimizePlan,
   type OptimizeShow,
   type OptimizeTrack,
   queryKeys,
@@ -81,8 +82,12 @@ function trackLabel(tr: OptimizeTrack): string {
   return `${tr.codec.toUpperCase()}${ch}${tr.language ? ` ${tr.language}` : ''}`
 }
 
-/** Lze soubor zařadit do fronty? (je co převést; zařazené v seznamu nejsou) */
-function selectable(item: OptimizeItem): boolean {
+/**
+ * Lze soubor zařadit do fronty? (je co převést; zařazené v seznamu nejsou).
+ * Ve filtru „K ruční kontrole“ jde vybrat soubory s plánem „Převést i tak“.
+ */
+function selectable(item: OptimizeItem, acceptLoss = false): boolean {
+  if (acceptLoss) return item.plan.action === 'review' && !!item.force_plan
   return item.plan.action === 'convert' || item.plan.action === 'optional'
 }
 
@@ -173,7 +178,8 @@ function Suggestions() {
     })
 
   const goal = filters.goal ?? 'both'
-  const pageItems = data.data?.items.filter(selectable) ?? []
+  const acceptLoss = filters.action === 'review'
+  const pageItems = data.data?.items.filter((i) => selectable(i, acceptLoss)) ?? []
   const allOnPage = pageItems.length > 0 && pageItems.every((i) => selected.has(i.media_id))
 
   return (
@@ -295,6 +301,7 @@ function Suggestions() {
         filters={filters}
         selected={[...selected]}
         filtered={data.data ? enqueueable(data.data.counts.action, filters.action) : 0}
+        acceptLoss={acceptLoss}
         onDone={() => setSelected(new Set())}
       />
 
@@ -370,6 +377,7 @@ function Suggestions() {
                     key={item.media_id}
                     item={item}
                     usageDays={data.data.usage_days}
+                    acceptLoss={acceptLoss}
                     selected={selected.has(item.media_id)}
                     onSelect={(on) => toggle(item.media_id, on)}
                   />
@@ -542,11 +550,13 @@ const actionVariant: Record<OptimizeAction, 'default' | 'secondary' | 'destructi
 function ItemRow({
   item,
   usageDays,
+  acceptLoss,
   selected,
   onSelect,
 }: {
   item: OptimizeItem
   usageDays: number
+  acceptLoss: boolean
   selected: boolean
   onSelect: (on: boolean) => void
 }) {
@@ -566,7 +576,7 @@ function ItemRow({
           className="mt-1 size-4 accent-primary"
           aria-label={t('video.admin.optimization.enqueue.select', { title: titleOf(item) })}
           checked={selected}
-          disabled={!selectable(item)}
+          disabled={!selectable(item, acceptLoss)}
           onChange={(e) => onSelect(e.currentTarget.checked)}
         />
       </TableCell>
@@ -577,7 +587,7 @@ function ItemRow({
             className="size-4 accent-primary md:hidden"
             aria-label={t('video.admin.optimization.enqueue.select', { title: titleOf(item) })}
             checked={selected}
-            disabled={!selectable(item)}
+            disabled={!selectable(item, acceptLoss)}
             onChange={(e) => onSelect(e.currentTarget.checked)}
           />
           {link ? (
@@ -620,7 +630,11 @@ function ItemRow({
             ))}
           </div>
         ) : null}
-        {plan.action === 'none' ? null : <Proposal item={item} />}
+        {item.force_plan ? (
+          <ForceConvert item={item} forcePlan={item.force_plan} />
+        ) : plan.action === 'none' ? null : (
+          <Proposal item={item} />
+        )}
       </TableCell>
       <TableCell className={cn(cell, 'text-xs')}>
         {clients.length === 0 ? (
@@ -654,9 +668,91 @@ function ItemRow({
   )
 }
 
-function Proposal({ item }: { item: OptimizeItem }) {
+/** „Převést i tak“ u souboru k ruční kontrole: náhled plánu a potvrzení ztráty. */
+function ForceConvert({ item, forcePlan }: { item: OptimizeItem; forcePlan: OptimizePlan }) {
   const { t } = useTranslation()
-  const plan = item.plan
+  const enqueue = useEnqueueOptimization()
+  const [open, setOpen] = useState(false)
+  return (
+    <div className="space-y-1.5 rounded-md border border-dashed p-2">
+      <p className="text-xs font-medium">{t('video.admin.optimization.force.preview')}</p>
+      <Proposal item={item} plan={forcePlan} />
+      <Button size="sm" variant="outline" disabled={enqueue.isPending} onClick={() => setOpen(true)}>
+        <ListPlusIcon />
+        {t('video.admin.optimization.force.button')}
+      </Button>
+      <ForceDialog
+        open={open}
+        onOpenChange={setOpen}
+        title={t('video.admin.optimization.force.title', { title: titleOf(item) })}
+        reasons={forcePlan.reasons}
+        onConfirm={() =>
+          enqueue.mutate(
+            { filters: {}, media_ids: [item.media_id], accept_loss: true },
+            {
+              onSuccess: (res) =>
+                toast.success(t('video.admin.optimization.enqueue.done', { count: res.queued }), {
+                  description: skippedText(res, t),
+                }),
+              onError: (err) => toast.error(err.message),
+            },
+          )
+        }
+      />
+    </div>
+  )
+}
+
+/** Potvrzení „Převést i tak“: co se při převodu ztratí a že jde vrátit. */
+function ForceDialog({
+  open,
+  onOpenChange,
+  title,
+  reasons,
+  onConfirm,
+}: {
+  open: boolean
+  onOpenChange: (open: boolean) => void
+  title: string
+  /** Důvody plánu; bez nich (hromadně) se ukážou všechny možné ztráty. */
+  reasons?: string[]
+  onConfirm: () => void
+}) {
+  const { t } = useTranslation()
+  const show = (r: string) => !reasons || reasons.includes(r)
+  return (
+    <AlertDialog open={open} onOpenChange={onOpenChange}>
+      <AlertDialogContent>
+        <AlertDialogHeader>
+          <AlertDialogTitle>{title}</AlertDialogTitle>
+          <AlertDialogDescription asChild>
+            <div className="space-y-2">
+              <p>{t(reasons ? 'video.admin.optimization.force.text' : 'video.admin.optimization.force.textMany')}</p>
+              <ul className="list-disc space-y-1 pl-5">
+                {show('image_subs') ? <li>{t('video.admin.optimization.force.imageSubs')}</li> : null}
+                {show('surround_71') ? <li>{t('video.admin.optimization.force.surround')}</li> : null}
+                {show('video_codec') || !reasons ? <li>{t('video.admin.optimization.force.video')}</li> : null}
+              </ul>
+              <p>
+                {t('video.admin.optimization.force.original')}
+                {reasons ? '' : ` ${t('video.admin.optimization.force.skipNoProbe')}`}
+              </p>
+            </div>
+          </AlertDialogDescription>
+        </AlertDialogHeader>
+        <AlertDialogFooter>
+          <AlertDialogCancel>{t('common.cancel')}</AlertDialogCancel>
+          <AlertDialogAction variant="destructive" onClick={onConfirm}>
+            {t('video.admin.optimization.force.confirm')}
+          </AlertDialogAction>
+        </AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
+function Proposal({ item, plan = item.plan }: { item: OptimizeItem; plan?: OptimizePlan }) {
+  const { t } = useTranslation()
   const audio = plan.audio
     .map((a) => {
       const ch = a.channels >= 6 ? `${a.channels - 1}.1` : a.channels === 1 ? 'mono' : '2.0'
@@ -667,6 +763,7 @@ function Proposal({ item }: { item: OptimizeItem }) {
     .join(', ')
   const subsIn = plan.subtitles.filter((s) => s.op === 'mov_text').length
   const subsOut = plan.subtitles.filter((s) => s.op === 'extract').length
+  const subsSup = plan.subtitles.filter((s) => s.op === 'extract_sup').length
   return (
     <div className="space-y-0.5">
       <div>
@@ -682,6 +779,9 @@ function Proposal({ item }: { item: OptimizeItem }) {
       ) : null}
       {subsOut > 0 ? (
         <div className="text-xs text-muted-foreground">{t('video.admin.optimization.subsExtract', { count: subsOut })}</div>
+      ) : null}
+      {subsSup > 0 ? (
+        <div className="text-xs text-muted-foreground">{t('video.admin.optimization.subsSup', { count: subsSup })}</div>
       ) : null}
       {plan.lossy.length > 0 ? (
         <div className="text-xs text-amber-700 dark:text-amber-400">
@@ -817,6 +917,8 @@ function enqueueable(counts: Partial<Record<OptimizeAction, number>>, action: Op
     case 'optional':
       return optional
     case 'review':
+      // „Převést i tak“; soubory bez údajů server přeskočí.
+      return counts.review ?? 0
     case 'none':
       return 0
     default:
@@ -829,11 +931,14 @@ function EnqueueBar({
   filters,
   selected,
   filtered,
+  acceptLoss,
   onDone,
 }: {
   filters: OptimizeFilters
   selected: string[]
   filtered: number
+  /** Filtr „K ruční kontrole“: zařadit „i tak“, se souhlasem se ztrátou. */
+  acceptLoss: boolean
   onDone: () => void
 }) {
   const { t } = useTranslation()
@@ -843,7 +948,7 @@ function EnqueueBar({
 
   const run = (all: boolean) =>
     enqueue.mutate(
-      { filters, media_ids: all ? [] : selected, all },
+      { filters, media_ids: all ? [] : selected, all, accept_loss: acceptLoss },
       {
         onSuccess: (res) => {
           toast.success(t('video.admin.optimization.enqueue.done', { count: res.queued }), {
@@ -862,12 +967,22 @@ function EnqueueBar({
       </span>
       <Button size="sm" disabled={selected.length === 0 || enqueue.isPending} onClick={() => setConfirm('selected')}>
         <ListPlusIcon />
-        {t('video.admin.optimization.enqueue.selectedButton')}
+        {t(acceptLoss ? 'video.admin.optimization.force.selectedButton' : 'video.admin.optimization.enqueue.selectedButton')}
       </Button>
       <Button size="sm" variant="outline" disabled={filtered === 0 || enqueue.isPending} onClick={() => setConfirm('all')}>
-        {t('video.admin.optimization.enqueue.allButton', { count: filtered })}
+        {t(acceptLoss ? 'video.admin.optimization.force.allButton' : 'video.admin.optimization.enqueue.allButton', {
+          count: filtered,
+        })}
       </Button>
-      <AlertDialog open={confirm !== null} onOpenChange={(open) => !open && setConfirm(null)}>
+      {acceptLoss ? (
+        <ForceDialog
+          open={confirm !== null}
+          onOpenChange={(open) => !open && setConfirm(null)}
+          title={t('video.admin.optimization.force.titleMany', { count })}
+          onConfirm={() => run(confirm === 'all')}
+        />
+      ) : null}
+      <AlertDialog open={confirm !== null && !acceptLoss} onOpenChange={(open) => !open && setConfirm(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>{t('video.admin.optimization.enqueue.confirmTitle', { count })}</AlertDialogTitle>

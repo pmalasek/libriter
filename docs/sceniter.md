@@ -235,7 +235,8 @@ Poměr stran jde v přehrávači přepnout ručně (Automaticky / 4:3 / 16:9) pr
 soubory, které ho mají zapsaný špatně (např. 4:3 obraz uložený jako 768×432
 se čtvercovými pixely). Volba se uloží k filmu či seriálu a platí pro všechny.
 Titulky: textové vložené stopy i soubory vedle videa se převádějí do WebVTT;
-obrázkové (PGS, VobSub) zobrazit nejdou.
+obrázkové (PGS, VobSub – vložené i `.sup` / `.sub` vedle videa) zobrazit
+nejdou a přehrávač je nenabízí.
 
 Běžící převody vidí admin v **Administrace → Převody** – titul (film, nebo seriál
 s dílem), uživatele, režim a čas – a může je ukončit.
@@ -296,7 +297,7 @@ nedopočítávají.
 | Kontejner | MP4, `+faststart` |
 | Obraz | H.264 High, 8 bitů, `yuv420p`, x264 `slow`, CRF 21 film / 23 díl; nejvýš 1280×720 film / 640×360 díl, nikdy nezvětšovat, čtvercové pixely, prokládaný obraz `bwdif`; HDR (HDR10, HLG) → SDR BT.709 tone mappingem (`zscale` + `tonemap=hable`) |
 | Zvuk | první a výchozí AAC stereo (160 kb/s film / 128 kb/s díl) pro každý jazyk; původní AC3 / E-AC3 / AAC 5.1 beze změny jako další stopa, DTS → AC3 5.1 640 kb/s |
-| Titulky | vložené textové (SRT, WebVTT) a externí `.srt` / `.vtt` vedle videa → do MP4 jako `mov_text`; ASS/SSA → vyjmout vedle videa jako `Film.<jazyk>.ass`; obrázkové PGS/VobSub → k ruční kontrole, soubor zůstane MKV |
+| Titulky | vložené textové (SRT, WebVTT) a externí `.srt` / `.vtt` vedle videa → do MP4 jako `mov_text`; ASS/SSA → vyjmout vedle videa jako `Film.<jazyk>.ass`; obrázkové PGS/VobSub → k ruční kontrole, soubor zůstane MKV (s „Převést i tak“ PGS vedle videa jako `Film.<jazyk>.sup`, VobSub se zahodí) |
 | Ostatní | kapitoly, jazyky, názvy stop, příznaky výchozí / vynucené |
 
 Zásah je vždy nejmenší možný: vyhovující soubor zůstane, kvůli obalu, zvuku
@@ -308,6 +309,21 @@ HDR televize, jinde má vybledlé barvy; HDR vzhled se tím ztratí. Dolby Visio
 profil 5 (bez HDR10 vrstvy) tone mapping správně nepřevede – výsledek
 zkontrolujte. 7.1 / Atmos, obrázkové titulky a soubory bez údajů z ffprobe
 jsou k ruční kontrole.
+
+**Převést i tak.** U souboru k ruční kontrole kvůli obrázkovým titulkům nebo
+zvuku nad 5.1 ukáže seznam náhled převodu se souhlasem se ztrátou
+a tlačítko **Převést i tak** (ve filtru *K ruční kontrole* i hromadně).
+Potvrzení vypíše, co se ztratí:
+
+- titulky PGS se beze změny vyjmou vedle videa jako `.sup` (Sceniter je
+  neukazuje, Kodi, VLC či Plex ano; obnova originálu je smaže), titulky DVD
+  (VobSub) se zahodí – ffmpeg je neumí zapsat jako `.idx`/`.sub`,
+- zvuk 7.1, TrueHD a Atmos se převede na AC3 5.1 a přibude AAC stereo
+  (E-AC3 5.1 s Atmos se jen zkopíruje),
+- obraz se převede jako u běžného převodu, je-li třeba.
+
+Originál zůstane v `.originals`, převod jde vrátit. Soubor bez údajů
+z ffprobe vynutit nejde.
 
 ### Stránka Optimalizace
 
@@ -490,7 +506,7 @@ Vše pod `/api/v1/sceniter`. Přehrávací cesty nesou streamovací token v adre
 | `GET /admin/optimization?goal=&library=&kind=&action=&operation=&priority=&client=&surround=&q=&page=` | admin | Doporučení převodu s počty (jen čtení) |
 | `GET\|PUT /admin/optimization/profiles` | admin | Profily převodu; `PUT {kind, library_id?, show_id?, profile}`, `profile: null` přepis smaže |
 | `GET /admin/optimization/shows?<filtry>&page=` | admin | Doporučení po seriálech (díly, k převodu, ve frontě, velikost, priorita) |
-| `GET /admin/optimization/jobs?state=&q=&page=&per_page=`, `POST /admin/optimization/jobs?<filtry>` `{media_ids, all}` | admin | Stránka fronty bez plánů, stav (`status`, i `bulk`), počty, odhad (`summary`) a `clearable`; zařazení vybraných nebo všech podle filtru (503 = fronta není k dispozici) |
+| `GET /admin/optimization/jobs?state=&q=&page=&per_page=`, `POST /admin/optimization/jobs?<filtry>` `{media_ids, all, accept_loss}` | admin | Stránka fronty bez plánů, stav (`status`, i `bulk`), počty, odhad (`summary`) a `clearable`; zařazení vybraných nebo všech podle filtru, s `accept_loss` i souborů k ruční kontrole s plánem „Převést i tak“ (`force_plan` v seznamu) (503 = fronta není k dispozici) |
 | `PUT /admin/optimization/settings` `{enabled, days: [{on, start, end}] ×7}` | admin | Zapnutí fronty a okna po dnech od pondělí (`HH:MM`); platí hned |
 | `POST /admin/optimization/jobs/bulk` `{action, job_ids}` nebo `{action, filter: {state, q, originals}}` | admin | Hromadná akce na pozadí → 202 `{total}`; průběh ve `status.bulk`; 409 = jiná dávka běží |
 | `POST /admin/optimization/jobs/bulk/cancel` | admin | Zastaví hromadnou akci po rozpracované položce |
