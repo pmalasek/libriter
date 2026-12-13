@@ -52,12 +52,16 @@ type OptimizeJob struct {
 	SourcePath  string          `json:"source_path"`
 	SourceSize  int64           `json:"source_size"`
 	SourceMtime *int64          `json:"-"`
-	Profile     json.RawMessage `json:"profile"`
-	Plan        json.RawMessage `json:"plan"`
+	Profile     json.RawMessage `json:"profile,omitempty"`
+	Plan        json.RawMessage `json:"plan,omitempty"`
 	State       string          `json:"state"`
 	// Forced: správce úlohu spustil ručně – převede se i mimo okno a při
 	// vypnuté frontě.
-	Forced     bool       `json:"forced"`
+	Forced bool `json:"forced"`
+	// Score je priorita (optimize.Score.Value): vyšší jde dřív.
+	Score float64 `json:"score"`
+	// EstSeconds: odhad doby převodu v sekundách (optimize.EstimateCost).
+	EstSeconds float64    `json:"est_seconds"`
 	Progress   float64    `json:"progress"`
 	Speed      *float64   `json:"speed,omitempty"`
 	ETA        *int       `json:"eta_seconds,omitempty"`
@@ -86,7 +90,7 @@ func (j OptimizeJob) Version() string {
 
 const jobCols = `id, media_file_id, kind, title, source_path, source_size, source_mtime, profile_json, plan_json,
 	state, progress, speed, eta_seconds, work_dir, target_path, backup_path, moves_json, result_size, backup_size,
-	error, created_by, created_at, started_at, finished_at, updated_at, forced`
+	error, created_by, created_at, started_at, finished_at, updated_at, forced, score, est_seconds`
 
 func scanJob(sc interface{ Scan(...any) error }) (*OptimizeJob, error) {
 	var (
@@ -96,7 +100,7 @@ func scanJob(sc interface{ Scan(...any) error }) (*OptimizeJob, error) {
 	)
 	err := sc.Scan(&j.ID, &mediaID, &j.Kind, &j.Title, &j.SourcePath, &j.SourceSize, &j.SourceMtime, &profile, &plan,
 		&j.State, &j.Progress, &j.Speed, &j.ETA, &j.WorkDir, &j.TargetPath, &j.BackupPath, &moves, &j.ResultSize,
-		&j.BackupSize, &j.Error, &createdBy, &j.CreatedAt, &j.StartedAt, &j.FinishedAt, &j.UpdatedAt, &j.Forced)
+		&j.BackupSize, &j.Error, &createdBy, &j.CreatedAt, &j.StartedAt, &j.FinishedAt, &j.UpdatedAt, &j.Forced, &j.Score, &j.EstSeconds)
 	if err != nil {
 		return nil, err
 	}
@@ -127,10 +131,10 @@ func (s *Store) InsertOptimizeJob(ctx context.Context, j *OptimizeJob) error {
 	}
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO sc_optimize_jobs (id, media_file_id, kind, title, source_path, source_size, source_mtime,
-		  profile_json, plan_json, state, created_by)
-		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'queued', ?10)`,
+		  profile_json, plan_json, state, created_by, score, est_seconds)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'queued', ?10, ?11, ?12)`,
 		j.ID, j.MediaID, j.Kind, j.Title, j.SourcePath, j.SourceSize, j.SourceMtime, string(j.Profile), string(j.Plan),
-		j.CreatedBy)
+		j.CreatedBy, j.Score, j.EstSeconds)
 	if isUniqueViolation(err) {
 		return ErrConflict
 	}
@@ -163,6 +167,7 @@ func (s *Store) ListOptimizeJobs(ctx context.Context, states []string, limit int
 		ORDER BY CASE state WHEN 'swapping' THEN 0 WHEN 'restoring' THEN 0 WHEN 'running' THEN 1 WHEN 'verifying' THEN 1
 		  WHEN 'ready' THEN 2 WHEN 'queued' THEN 3 WHEN 'paused' THEN 4 ELSE 5 END,
 		  CASE WHEN state = 'queued' THEN forced END DESC,
+		  CASE WHEN state = 'queued' THEN score END DESC,
 		  CASE WHEN state IN ('queued', 'paused') THEN created_at END ASC,
 		  COALESCE(finished_at, updated_at) DESC
 		LIMIT ?2`, string(statesJSON), limit)
@@ -186,26 +191,399 @@ func (s *Store) ListOptimizeJobs(ctx context.Context, states []string, limit int
 func (s *Store) NextOptimizeJob(ctx context.Context, state string, forcedOnly bool) (*OptimizeJob, error) {
 	j, err := scanJob(s.db.QueryRowContext(ctx, `
 		SELECT `+jobCols+` FROM sc_optimize_jobs WHERE state = ?1 AND (forced = 1 OR NOT ?2)
-		ORDER BY forced DESC, created_at, id LIMIT 1`, state, forcedOnly))
+		ORDER BY forced DESC, score DESC, created_at, id LIMIT 1`, state, forcedOnly))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
 	return j, err
 }
 
-// ActiveOptimizeJobs vrátí rozpracované úlohy podle souboru (pro seznam).
-func (s *Store) ActiveOptimizeJobs(ctx context.Context) (map[uuid.UUID]OptimizeJob, error) {
-	jobs, err := s.ListOptimizeJobs(ctx, ActiveJobStates, 100000)
-	if err != nil {
-		return nil, err
+// JobBrief je stav rozpracované úlohy souboru (bez plánu – pro seznamy).
+type JobBrief struct {
+	ID       uuid.UUID `json:"id"`
+	State    string    `json:"state"`
+	Progress float64   `json:"progress"`
+	Forced   bool      `json:"forced,omitempty"`
+}
+
+// ActiveJobsFor vrátí rozpracované úlohy zadaných souborů.
+func (s *Store) ActiveJobsFor(ctx context.Context, mediaIDs []uuid.UUID) (map[uuid.UUID]JobBrief, error) {
+	out := map[uuid.UUID]JobBrief{}
+	if len(mediaIDs) == 0 {
+		return out, nil
 	}
-	out := make(map[uuid.UUID]OptimizeJob, len(jobs))
-	for _, j := range jobs {
-		if j.MediaID != nil {
-			out[*j.MediaID] = j
+	ids, _ := json.Marshal(mediaIDs)
+	states, _ := json.Marshal(ActiveJobStates)
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT media_file_id, id, state, progress, forced FROM sc_optimize_jobs
+		WHERE media_file_id IN (SELECT value FROM json_each(?1)) AND state IN (SELECT value FROM json_each(?2))`,
+		string(ids), string(states))
+	if err != nil {
+		return nil, fmt.Errorf("active optimize jobs: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var (
+			media uuid.UUID
+			b     JobBrief
+		)
+		if err := rows.Scan(&media, &b.ID, &b.State, &b.Progress, &b.Forced); err != nil {
+			return nil, err
+		}
+		out[media] = b
+	}
+	return out, rows.Err()
+}
+
+// liteJobCols jsou sloupce úlohy bez plánu, profilu a deníku (výpisy po stránkách).
+const liteJobCols = `id, media_file_id, kind, title, source_path, source_size, source_mtime, '', '',
+	state, progress, speed, eta_seconds, work_dir, target_path, backup_path, NULL, result_size, backup_size,
+	error, created_by, created_at, started_at, finished_at, updated_at, forced, score, est_seconds`
+
+// JobFilter vybírá úlohy pro výpis po stránkách a hromadné akce.
+type JobFilter struct {
+	States []string // prázdné = všechny
+	// Search hledá v názvu a cestách (bez ohledu na velikost písmen).
+	Search string
+	// WithBackup: jen úlohy s uloženým originálem.
+	WithBackup bool
+	IDs        []uuid.UUID // nil = bez omezení
+	Page       int
+	PerPage    int // 0 = bez stránkování
+}
+
+func (f JobFilter) where() (string, []any) {
+	states, _ := json.Marshal(f.States)
+	where := `(?1 = '[]' OR ?1 = 'null' OR state IN (SELECT value FROM json_each(?1)))`
+	args := []any{string(states)}
+	if q := strings.TrimSpace(f.Search); q != "" {
+		args = append(args, "%"+strings.ToLower(q)+"%")
+		n := len(args)
+		where += fmt.Sprintf(` AND (lower(title) LIKE ?%d OR lower(source_path) LIKE ?%d OR lower(COALESCE(target_path, '')) LIKE ?%d)`, n, n, n)
+	}
+	if f.WithBackup {
+		where += ` AND backup_path IS NOT NULL AND backup_path != ''`
+	}
+	if f.IDs != nil {
+		ids, _ := json.Marshal(f.IDs)
+		args = append(args, string(ids))
+		where += fmt.Sprintf(` AND id IN (SELECT value FROM json_each(?%d))`, len(args))
+	}
+	return where, args
+}
+
+// JobPage je stránka úloh s celkovým počtem a součty velikostí.
+type JobPage struct {
+	Jobs       []OptimizeJob
+	Total      int
+	SourceSize int64 // součet velikostí zdrojů
+	ResultSize int64 // součet velikostí výsledků
+	BackupSize int64 // součet velikostí uložených originálů
+}
+
+// PageOptimizeJobs vrátí stránku úloh bez plánu a profilu, řazenou jako fronta.
+func (s *Store) PageOptimizeJobs(ctx context.Context, f JobFilter) (*JobPage, error) {
+	where, args := f.where()
+	out := &JobPage{Jobs: []OptimizeJob{}}
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*), COALESCE(SUM(source_size), 0), COALESCE(SUM(result_size), 0),
+		COALESCE(SUM(backup_size), 0) FROM sc_optimize_jobs WHERE `+where, args...).
+		Scan(&out.Total, &out.SourceSize, &out.ResultSize, &out.BackupSize); err != nil {
+		return nil, fmt.Errorf("count optimize jobs: %w", err)
+	}
+	limit, offset := -1, 0
+	if f.PerPage > 0 {
+		limit, offset = f.PerPage, max(f.Page-1, 0)*f.PerPage
+	}
+	args = append(args, limit, offset)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+liteJobCols+` FROM sc_optimize_jobs WHERE `+where+`
+		ORDER BY CASE state WHEN 'swapping' THEN 0 WHEN 'restoring' THEN 0 WHEN 'running' THEN 1 WHEN 'verifying' THEN 1
+		  WHEN 'ready' THEN 2 WHEN 'queued' THEN 3 WHEN 'paused' THEN 4 ELSE 5 END,
+		  CASE WHEN state = 'queued' THEN forced END DESC,
+		  CASE WHEN state = 'queued' THEN score END DESC,
+		  CASE WHEN state IN ('queued', 'paused') THEN created_at END ASC,
+		  COALESCE(finished_at, updated_at) DESC, id
+		`+fmt.Sprintf("LIMIT ?%d OFFSET ?%d", len(args)-1, len(args)), args...)
+	if err != nil {
+		return nil, fmt.Errorf("page optimize jobs: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		j, err := scanJob(rows)
+		if err != nil {
+			return nil, err
+		}
+		j.Profile, j.Plan = nil, nil
+		out.Jobs = append(out.Jobs, *j)
+	}
+	return out, rows.Err()
+}
+
+// OptimizeJobIDs vrátí ID úloh podle filtru (hromadné akce „vše podle filtru“).
+func (s *Store) OptimizeJobIDs(ctx context.Context, f JobFilter) ([]uuid.UUID, error) {
+	where, args := f.where()
+	rows, err := s.db.QueryContext(ctx, `SELECT id FROM sc_optimize_jobs WHERE `+where+` ORDER BY created_at, id`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("optimize job ids: %w", err)
+	}
+	defer rows.Close()
+	out := []uuid.UUID{}
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// CountOptimizeJobs vrátí počty úloh podle stavu.
+func (s *Store) CountOptimizeJobs(ctx context.Context) (map[string]int, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT state, COUNT(*) FROM sc_optimize_jobs GROUP BY state`)
+	if err != nil {
+		return nil, fmt.Errorf("count optimize jobs: %w", err)
+	}
+	defer rows.Close()
+	out := map[string]int{}
+	for rows.Next() {
+		var (
+			state string
+			n     int
+		)
+		if err := rows.Scan(&state, &n); err != nil {
+			return nil, err
+		}
+		out[state] = n
+	}
+	return out, rows.Err()
+}
+
+// PendingJob je úloha, kterou převod ještě čeká – pro odhad zbývající doby
+// a přepočet skóre.
+type PendingJob struct {
+	ID          uuid.UUID
+	MediaID     *uuid.UUID
+	State       string
+	Progress    float64
+	Plan        json.RawMessage
+	SourceSize  int64
+	DurationSec *float64
+}
+
+// PendingOptimizeJobs vrátí úlohy ve stavech queued, running, verifying
+// a paused s délkou souboru.
+func (s *Store) PendingOptimizeJobs(ctx context.Context) ([]PendingJob, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT j.id, j.media_file_id, j.state, j.progress, j.plan_json, j.source_size, mf.duration_sec
+		FROM sc_optimize_jobs j LEFT JOIN sc_media_files mf ON mf.id = j.media_file_id
+		WHERE j.state IN ('queued', 'running', 'verifying', 'paused')`)
+	if err != nil {
+		return nil, fmt.Errorf("pending optimize jobs: %w", err)
+	}
+	defer rows.Close()
+	out := []PendingJob{}
+	for rows.Next() {
+		var (
+			p     PendingJob
+			media sql.NullString
+			plan  string
+		)
+		if err := rows.Scan(&p.ID, &media, &p.State, &p.Progress, &plan, &p.SourceSize, &p.DurationSec); err != nil {
+			return nil, err
+		}
+		p.Plan = json.RawMessage(plan)
+		if media.Valid {
+			if id, err := uuid.Parse(media.String); err == nil {
+				p.MediaID = &id
+			}
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
+}
+
+// JobEstimate je přepočítaná priorita a odhad doby úlohy.
+type JobEstimate struct {
+	Score      float64
+	EstSeconds float64
+}
+
+// SetOptimizeScores uloží nové skóre a odhad doby úloh ve frontě (jedna
+// transakce).
+func (s *Store) SetOptimizeScores(ctx context.Context, est map[uuid.UUID]JobEstimate) error {
+	if len(est) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	stmt, err := tx.PrepareContext(ctx, `UPDATE sc_optimize_jobs SET score = ?2, est_seconds = ?3
+		WHERE id = ?1 AND state = 'queued' AND (score != ?2 OR est_seconds != ?3)`)
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for id, e := range est {
+		if _, err := stmt.ExecContext(ctx, id, e.Score, e.EstSeconds); err != nil {
+			return fmt.Errorf("optimize score: %w", err)
 		}
 	}
-	return out, nil
+	return tx.Commit()
+}
+
+// QueueEstimate je souhrn čekající práce fronty.
+type QueueEstimate struct {
+	Pending    int
+	Seconds    float64 // zbývající odhad (u běžících podle postupu)
+	SourceSize int64
+}
+
+// OptimizeQueueEstimate sečte úlohy, které převod ještě čeká (queued,
+// running, verifying, paused), a jejich odhad doby.
+func (s *Store) OptimizeQueueEstimate(ctx context.Context) (QueueEstimate, error) {
+	var e QueueEstimate
+	err := s.db.QueryRowContext(ctx, `
+		SELECT COUNT(*), COALESCE(SUM(est_seconds * (1 - MIN(MAX(progress, 0), 1))), 0), COALESCE(SUM(source_size), 0)
+		FROM sc_optimize_jobs WHERE state IN ('queued', 'running', 'verifying', 'paused')`).Scan(&e.Pending, &e.Seconds, &e.SourceSize)
+	if err != nil {
+		return e, fmt.Errorf("optimize queue estimate: %w", err)
+	}
+	return e, nil
+}
+
+// InsertOptimizeJobs založí úlohy ve stavu queued po dávkách v transakcích.
+// conflicts = soubory, které už rozpracovanou úlohu mají.
+func (s *Store) InsertOptimizeJobs(ctx context.Context, jobs []*OptimizeJob) (inserted, conflicts int, err error) {
+	const batch = 500
+	for from := 0; from < len(jobs); from += batch {
+		n, c, err := s.insertJobBatch(ctx, jobs[from:min(from+batch, len(jobs))])
+		if err != nil {
+			return inserted, conflicts, err
+		}
+		inserted += n
+		conflicts += c
+	}
+	return inserted, conflicts, nil
+}
+
+func (s *Store) insertJobBatch(ctx context.Context, jobs []*OptimizeJob) (inserted, conflicts int, err error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer tx.Rollback() //nolint:errcheck
+	stmt, err := tx.PrepareContext(ctx, `
+		INSERT INTO sc_optimize_jobs (id, media_file_id, kind, title, source_path, source_size, source_mtime,
+		  profile_json, plan_json, state, created_by, score, est_seconds)
+		VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'queued', ?10, ?11, ?12)`)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer stmt.Close()
+	for _, j := range jobs {
+		if j.ID == uuid.Nil {
+			j.ID = uuid.New()
+		}
+		_, err := stmt.ExecContext(ctx, j.ID, j.MediaID, j.Kind, j.Title, j.SourcePath, j.SourceSize, j.SourceMtime,
+			string(j.Profile), string(j.Plan), j.CreatedBy, j.Score, j.EstSeconds)
+		switch {
+		case isUniqueViolation(err):
+			conflicts++
+		case err != nil:
+			return 0, 0, fmt.Errorf("insert optimize job: %w", err)
+		default:
+			j.State = JobQueued
+			inserted++
+		}
+	}
+	return inserted, conflicts, tx.Commit()
+}
+
+// OptimizeSpeedSample je rychlost dokončeného převodu.
+type OptimizeSpeedSample struct {
+	VideoOp       string
+	Width, Height int
+	Speed         float64
+}
+
+// OptimizeSpeedSamples vrátí rychlosti posledních převodů (pro odhad ceny).
+func (s *Store) OptimizeSpeedSamples(ctx context.Context, limit int) ([]OptimizeSpeedSample, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT COALESCE(json_extract(plan_json, '$.video.op'), ''), COALESCE(json_extract(plan_json, '$.video.width'), 0),
+		  COALESCE(json_extract(plan_json, '$.video.height'), 0), speed
+		FROM sc_optimize_jobs
+		WHERE speed > 0 AND state IN ('ready', 'swapping', 'done', 'restoring', 'restored')
+		ORDER BY COALESCE(finished_at, updated_at) DESC LIMIT ?1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("optimize speeds: %w", err)
+	}
+	defer rows.Close()
+	out := []OptimizeSpeedSample{}
+	for rows.Next() {
+		var x OptimizeSpeedSample
+		if err := rows.Scan(&x.VideoOp, &x.Width, &x.Height, &x.Speed); err != nil {
+			return nil, err
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+
+// OptimizeInterest je zájem o soubor pro prioritu převodu.
+type OptimizeInterest struct {
+	InProgress, Watchlist, Recent bool
+}
+
+// OptimizeInterests vrátí soubory, o které je zájem: rozkoukaný film,
+// seriál sledovaný od watchingSince, film či seriál na seznamu „chci
+// vidět“, soubor přidaný od recentSince.
+func (s *Store) OptimizeInterests(ctx context.Context, watchingSince, recentSince time.Time) (map[uuid.UUID]OptimizeInterest, error) {
+	rows, err := s.db.QueryContext(ctx, `
+		SELECT mf.id, 1 FROM sc_media_files mf
+		  JOIN sc_watch_progress wp ON wp.movie_id = mf.movie_id
+		  WHERE wp.completed = 0 AND wp.position_sec > 0
+		UNION
+		SELECT mf.id, 1 FROM sc_media_files mf
+		  JOIN sc_episodes e ON e.id = mf.episode_id JOIN sc_seasons se ON se.id = e.season_id
+		  WHERE se.show_id IN (SELECT se2.show_id FROM sc_watch_progress wp
+		    JOIN sc_episodes e2 ON e2.id = wp.episode_id JOIN sc_seasons se2 ON se2.id = e2.season_id
+		    WHERE wp.recorded_at >= ?1)
+		UNION
+		SELECT mf.id, 2 FROM sc_media_files mf JOIN sc_watchlist w ON w.movie_id = mf.movie_id
+		UNION
+		SELECT mf.id, 2 FROM sc_media_files mf
+		  JOIN sc_episodes e ON e.id = mf.episode_id JOIN sc_seasons se ON se.id = e.season_id
+		  JOIN sc_watchlist w ON w.show_id = se.show_id
+		UNION
+		SELECT mf.id, 3 FROM sc_media_files mf WHERE mf.created_at >= ?2`,
+		corestorage.SQLiteTime(watchingSince), corestorage.SQLiteTime(recentSince))
+	if err != nil {
+		return nil, fmt.Errorf("optimize interest: %w", err)
+	}
+	defer rows.Close()
+	out := map[uuid.UUID]OptimizeInterest{}
+	for rows.Next() {
+		var (
+			id   uuid.UUID
+			kind int
+		)
+		if err := rows.Scan(&id, &kind); err != nil {
+			return nil, err
+		}
+		in := out[id]
+		switch kind {
+		case 1:
+			in.InProgress = true
+		case 2:
+			in.Watchlist = true
+		case 3:
+			in.Recent = true
+		}
+		out[id] = in
+	}
+	return out, rows.Err()
 }
 
 // JobUpdate jsou měněné údaje úlohy; nil = beze změny.
@@ -232,12 +610,21 @@ type JobUpdate struct {
 // FinishedStates jsou stavy úloh, se kterými už fronta nic nedělá.
 var FinishedStates = []string{JobDone, JobRestored, JobError, JobCancelled}
 
+// finishedWhere vybírá úlohy, které vyčištění fronty smaže.
+const finishedWhere = `state IN ('restored', 'error', 'cancelled') OR (state = 'done' AND backup_path IS NULL)`
+
+// CountFinishedOptimizeJobs vrátí, kolik úloh vyčištění fronty smaže.
+func (s *Store) CountFinishedOptimizeJobs(ctx context.Context) (int, error) {
+	var n int
+	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM sc_optimize_jobs WHERE `+finishedWhere).Scan(&n)
+	return n, err
+}
+
 // ClearFinishedOptimizeJobs smaže z fronty dokončené úlohy: zrušené,
 // chybné, obnovené a hotové bez uloženého originálu. Hotové s originálem
 // zůstanou – jde je ještě obnovit (Originály).
 func (s *Store) ClearFinishedOptimizeJobs(ctx context.Context) (int, error) {
-	res, err := s.db.ExecContext(ctx, `DELETE FROM sc_optimize_jobs
-		WHERE state IN ('restored', 'error', 'cancelled') OR (state = 'done' AND backup_path IS NULL)`)
+	res, err := s.db.ExecContext(ctx, `DELETE FROM sc_optimize_jobs WHERE `+finishedWhere)
 	if err != nil {
 		return 0, fmt.Errorf("clear optimize jobs: %w", err)
 	}

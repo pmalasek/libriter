@@ -826,8 +826,24 @@ export interface OptimizeItem {
     remux_seconds: number
   }
   version: string
+  /** Priorita převodu (přínos / cena) s rozpadem. */
+  score: OptimizeScore
   /** Rozpracovaná úloha převodu souboru. */
-  job?: { id: string; state: OptimizeJobState; progress: number }
+  job?: { id: string; state: OptimizeJobState; progress: number; forced?: boolean }
+}
+
+/** Důvody, které zvedly skóre převodu. */
+export type OptimizeScoreFactor = 'history' | 'in_progress' | 'watchlist' | 'recent' | 'clients' | 'space'
+
+/**
+ * Priorita převodu: přínos (vážené sekundy živého převodu, které převod
+ * ušetří) děleno cenou (odhad doby převodu v sekundách) × 1000.
+ */
+export interface OptimizeScore {
+  value: number
+  benefit: number
+  cost: number
+  factors: OptimizeScoreFactor[]
 }
 
 export interface OptimizeCounts {
@@ -868,6 +884,27 @@ export interface OptimizeFilters {
   q?: string
 }
 
+/** Seriál se součty doporučení dílů (GET /admin/optimization/shows). */
+export interface OptimizeShow {
+  show_id: string
+  title: string
+  library_name: string
+  files: number
+  /** Díly k převodu bez rozpracované úlohy. */
+  to_convert: number
+  queued: number
+  size_bytes: number
+  score: number
+  transcode_seconds: number
+}
+
+export interface OptimizeShowList {
+  items: OptimizeShow[]
+  total: number
+  page: number
+  per_page: number
+}
+
 export interface OptimizeProfileOverride {
   kind: 'movie' | 'episode'
   library_id?: string
@@ -904,11 +941,16 @@ export interface OptimizeJob {
   title: string
   source_path: string
   source_size: number
-  profile: OptimizeProfile
-  plan: OptimizePlan
+  /** Ve výpisu fronty chybí (lehký výpis). */
+  profile?: OptimizeProfile
+  plan?: OptimizePlan
   state: OptimizeJobState
   /** Spuštěno ručně: převede se i mimo okno a při vypnuté frontě. */
   forced: boolean
+  /** Priorita (přínos / cena); fronta bere vynucené, pak podle skóre. */
+  score: number
+  /** Odhad doby převodu v sekundách. */
+  est_seconds: number
   /** 0–1 */
   progress: number
   /** Násobek rychlosti přehrávání. */
@@ -930,6 +972,9 @@ export type OptimizeHold = '' | 'disabled' | 'window' | 'live' | 'load' | 'no_ff
 
 export interface OptimizeJobs {
   jobs: OptimizeJob[]
+  total: number
+  page: number
+  per_page: number
   status: {
     enabled: boolean
     /** "00:00-06:00"; prázdné = kdykoli */
@@ -944,6 +989,25 @@ export interface OptimizeJobs {
     waiting_play: string[]
   }
   counts: Partial<Record<OptimizeJobState, number>>
+  summary: {
+    /** Úlohy, které převod ještě čeká (fronta, běžící, pozastavené). */
+    pending: number
+    remaining_seconds: number
+    /** Kolik časových oken to zabere; 0 = okno není (kdykoli). */
+    nights: number
+    source_size: number
+    /** Rychlosti v odhadu (násobek přehrávání); measured = změřené. */
+    speeds: { encode: number; copy: number; measured: boolean }
+  }
+  /** Dokončené úlohy, které smaže „Vyčistit dokončené“. */
+  clearable: number
+}
+
+/** Filtr výpisu fronty. */
+export interface OptimizeJobsQuery {
+  state?: OptimizeJobState[]
+  q?: string
+  page?: number
 }
 
 /** Rozvrh fronty z administrace (PUT /admin/optimization/settings). */
@@ -973,7 +1037,12 @@ export interface OptimizeOriginal {
 
 export interface OptimizeOriginals {
   items: OptimizeOriginal[]
+  total: number
+  page: number
+  per_page: number
+  /** Součty za celý filtr, ne jen stránku. */
   total_size: number
+  result_size: number
   disks: { library_id: string; name: string; free: number; total: number }[]
 }
 

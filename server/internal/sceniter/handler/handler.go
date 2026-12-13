@@ -193,6 +193,7 @@ func (h *Handler) Routes(r chi.Router) {
 					r.Get("/admin/watching/{userId}", h.WatchingUser)
 					r.Get("/admin/playback-stats", h.PlaybackStats)
 					r.Get("/admin/optimization", h.OptimizationList)
+					r.Get("/admin/optimization/shows", h.OptimizationShows)
 					r.Get("/admin/optimization/profiles", h.OptimizationProfiles)
 					r.Put("/admin/optimization/profiles", h.SaveOptimizationProfile)
 					r.Get("/admin/optimization/jobs", h.OptimizationJobs)

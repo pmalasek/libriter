@@ -1,7 +1,6 @@
 package service
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -27,6 +26,8 @@ type Optimization struct {
 	files optimize.Files
 	// settings je úložiště rozvrhu fronty (nil = jen analýza).
 	settings SettingsStore
+	// cache drží analýzu celé knihovny (viz optimize_cache.go).
+	cache analysisCache
 }
 
 func NewOptimization(store *storage.Store) *Optimization { return &Optimization{store: store} }
@@ -134,7 +135,11 @@ func (o *Optimization) SaveProfile(ctx context.Context, kind string, libraryID, 
 		}
 		row.JSON = string(data)
 	}
-	return o.store.SaveOptimizeProfile(ctx, row)
+	if err := o.store.SaveOptimizeProfile(ctx, row); err != nil {
+		return err
+	}
+	o.Invalidate()
+	return nil
 }
 
 // ---- analýza ----
@@ -186,16 +191,16 @@ type OptimizeItem struct {
 	Usage       OptimizeUsage    `json:"usage"`
 	// Version je verze zdroje (velikost a čas změny) – úloha převodu ji ověří.
 	Version string `json:"version"`
+	// Score je priorita převodu (přínos / cena) s rozpadem.
+	Score optimize.Score `json:"score"`
 	// Job je rozpracovaná úloha převodu souboru.
 	Job *JobBrief `json:"job,omitempty"`
+
+	interest optimize.Interest
 }
 
 // JobBrief je stav rozpracované úlohy u souboru v seznamu.
-type JobBrief struct {
-	ID       uuid.UUID `json:"id"`
-	State    string    `json:"state"`
-	Progress float64   `json:"progress"`
-}
+type JobBrief = storage.JobBrief
 
 // OptimizeQuery jsou filtry seznamu. Prázdná hodnota = bez omezení.
 type OptimizeQuery struct {
@@ -240,61 +245,6 @@ type OptimizeList struct {
 	UsageDays  int            `json:"usage_days"`
 	Clients    []string       `json:"clients"`
 	Incomplete int            `json:"incomplete"`
-}
-
-// Analyze projde soubory podle filtru a vrátí všechna doporučení (bez stránkování).
-func (o *Optimization) Analyze(ctx context.Context, q OptimizeQuery) ([]OptimizeItem, error) {
-	media, err := o.store.ListOptimizeMedia(ctx, storage.OptimizeFilter{LibraryID: q.LibraryID, ShowID: q.ShowID, MediaIDs: q.MediaIDs})
-	if err != nil {
-		return nil, err
-	}
-	profiles, err := o.Profiles(ctx)
-	if err != nil {
-		return nil, err
-	}
-	usage, err := o.store.PlaybackFileStats(ctx, storage.PlaybackFilter{Days: OptimizeUsageDays}, 0)
-	if err != nil {
-		return nil, err
-	}
-	byMedia := make(map[uuid.UUID]storage.PlaybackFileUsage, len(usage))
-	for _, u := range usage {
-		byMedia[u.MediaID] = u
-	}
-	out := make([]OptimizeItem, 0, len(media))
-	for _, m := range media {
-		p := profiles.For(m.Kind, m.LibraryID, m.ShowID)
-		if q.Goal != "" {
-			p.Goal = q.Goal
-		}
-		item := OptimizeItem{MediaID: m.ID, Kind: m.Kind, MovieID: m.MovieID, ShowID: m.ShowID, EpisodeID: m.EpisodeID,
-			Title: m.Title, Year: m.Year, Season: m.Season, Episode: m.Episode, LibraryID: m.LibraryID,
-			LibraryName: m.LibraryName, FilePath: m.FilePath, SizeBytes: m.SizeBytes, DurationSec: m.DurationSec,
-			Container: m.Container, VideoCodec: m.VideoCodec, Width: m.Width, Height: m.Height,
-			Audio: []TrackBrief{}, Subtitles: []TrackBrief{}, Profile: p, Version: MediaVersion(m.MediaFile),
-			Plan: optimize.Analyze(m.MediaFile, p, m.LibraryLanguage)}
-		for _, s := range m.Streams {
-			b := TrackBrief{Index: s.Index, Codec: deref(s.Codec), Language: s.Language, Comment: s.IsComment}
-			if s.Channels != nil {
-				b.Channels = *s.Channels
-			}
-			switch s.Kind {
-			case "audio":
-				item.Audio = append(item.Audio, b)
-				item.Surround = item.Surround || b.Channels >= 6
-			case "subtitle":
-				item.Subtitles = append(item.Subtitles, b)
-			}
-		}
-		for _, x := range m.Subtitles {
-			item.Subtitles = append(item.Subtitles, TrackBrief{Codec: x.Format, Language: x.Language, External: true})
-		}
-		if u, ok := byMedia[m.ID]; ok {
-			item.Usage = OptimizeUsage{Plays: u.Plays, Seconds: u.Seconds, TranscodeSeconds: u.TranscodeSeconds,
-				AudioSeconds: u.AudioSeconds, RemuxSeconds: u.RemuxSeconds}
-		}
-		out = append(out, item)
-	}
-	return out, nil
 }
 
 // MediaVersion je otisk verze souboru: velikost a čas změny.
@@ -380,27 +330,8 @@ func hasOperation(p optimize.Plan, op string) bool {
 	return true
 }
 
-var actionRank = map[optimize.Action]int{optimize.ActionConvert: 0, optimize.ActionOptional: 1, optimize.ActionReview: 2, optimize.ActionNone: 3}
-var priorityRank = map[optimize.Priority]int{optimize.PriorityTranscode: 0, optimize.PriorityAudio: 1, optimize.PriorityRemux: 2, optimize.PrioritySpace: 3, optimize.PriorityNone: 4}
-
-// sortItems: nejdřív doporučené převody, v nich podle toho, co server dnes
-// dělá (převod obrazu > zvuku > přebalení > jen místo), pak podle ušetřených
-// sekund z historie a nakonec podle velikosti souboru.
-func sortItems(items []OptimizeItem) {
-	slices.SortStableFunc(items, func(a, b OptimizeItem) int {
-		return cmp.Or(
-			cmp.Compare(actionRank[a.Plan.Action], actionRank[b.Plan.Action]),
-			cmp.Compare(priorityRank[a.Plan.Priority], priorityRank[b.Plan.Priority]),
-			cmp.Compare(b.Usage.TranscodeSeconds, a.Usage.TranscodeSeconds),
-			cmp.Compare(b.Usage.AudioSeconds, a.Usage.AudioSeconds),
-			cmp.Compare(b.Usage.RemuxSeconds, a.Usage.RemuxSeconds),
-			cmp.Compare(b.SizeBytes, a.SizeBytes),
-			strings.Compare(a.FilePath, b.FilePath),
-		)
-	})
-}
-
-// Filter vybere a seřadí doporučení podle filtrů (včetně akce).
+// Filter vybere doporučení podle filtrů (včetně akce); pořadí zůstává
+// (analýza je seřazená podle priority).
 func (q OptimizeQuery) Filter(items []OptimizeItem) []OptimizeItem {
 	out := []OptimizeItem{}
 	for _, it := range items {
@@ -408,7 +339,6 @@ func (q OptimizeQuery) Filter(items []OptimizeItem) []OptimizeItem {
 			out = append(out, it)
 		}
 	}
-	sortItems(out)
 	return out
 }
 
@@ -441,21 +371,20 @@ func (o *Optimization) List(ctx context.Context, q OptimizeQuery) (*OptimizeList
 		}
 	}
 	items := q.Filter(all)
-	jobs, err := o.store.ActiveOptimizeJobs(ctx)
+	perPage, page := pageOf(q.Page, q.PerPage)
+	from := min((page-1)*perPage, len(items))
+	to := min(from+perPage, len(items))
+	ids := make([]uuid.UUID, 0, to-from)
+	for i := from; i < to; i++ {
+		ids = append(ids, items[i].MediaID)
+	}
+	jobs, err := o.store.ActiveJobsFor(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	perPage := q.PerPage
-	if perPage <= 0 {
-		perPage = 50
-	}
-	perPage = min(perPage, 200)
-	page := max(q.Page, 1)
-	from := min((page-1)*perPage, len(items))
-	to := min(from+perPage, len(items))
 	for i := from; i < to; i++ {
 		if j, ok := jobs[items[i].MediaID]; ok {
-			items[i].Job = &JobBrief{ID: j.ID, State: j.State, Progress: j.Progress}
+			items[i].Job = &j
 		}
 	}
 	return &OptimizeList{Items: items[from:to], Total: len(items), Page: page, PerPage: perPage, Counts: counts,

@@ -181,7 +181,7 @@ func TestQueueConvertsAndSwapsFile(t *testing.T) {
 		t.Error("pracovní složka zůstala")
 	}
 
-	originals, err := opt.Originals(ctx)
+	originals, err := opt.Originals(ctx, service.OriginalsQuery{})
 	if err != nil || len(originals.Items) != 1 || originals.Items[0].Size == 0 {
 		t.Fatalf("originály: %+v %v", originals, err)
 	}

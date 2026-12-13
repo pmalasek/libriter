@@ -80,7 +80,6 @@ func (p *Product) Init(d product.Deps) error {
 			slog.Warn("SCENITER_IMAGE_ROOT nejde vytvořit", "path", cfg.ImageRoot, "err", err)
 		}
 		scn := scanner.New(cfg.VideoRoot, store)
-		scn.OnChange = matcher.Kick
 		// Fronta převodů vrátí přerušené výměny souborů dřív, než skener
 		// projde knihovnu – jinak by originál bral jako smazaný.
 		queue := optimize.NewRunner(cfg.Optimize, store, scn, hls)
@@ -90,10 +89,18 @@ func (p *Product) Init(d product.Deps) error {
 		if err != nil {
 			slog.Warn("nastavení fronty převodů – platí výchozí (vypnuto)", "err", err)
 		}
+		opt := service.NewOptimization(store).WithQueue(queue, scn).WithSettings(settings)
+		deps.Optimize = opt
+		// Změna knihovny zneplatní spočítaná doporučení (cache analýzy).
+		scn.OnChange = func() {
+			matcher.Kick()
+			opt.Invalidate()
+		}
+		queue.OnChange = opt.Invalidate
 		queue.SetSchedule(sched)
 		queue.Recover(d.Ctx)
 		queue.Start(d.Ctx)
-		deps.Optimize = service.NewOptimization(store).WithQueue(queue, scn).WithSettings(settings)
+		opt.StartRescore(d.Ctx)
 		scn.Start(d.Ctx, time.Duration(cfg.RescanMinutes)*time.Minute)
 		deps.Scanner = scn
 		// Změna knihoven (nová složka, vypnutí, smazání) spustí průchod.

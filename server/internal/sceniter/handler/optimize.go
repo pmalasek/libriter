@@ -136,15 +136,41 @@ func (h *Handler) SaveOptimizationProfile(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// GET /sceniter/admin/optimization/jobs?state=queued,running  (admin)
+// pageQuery přečte page a per_page z URL (chybné hodnoty = výchozí).
+func pageQuery(v url.Values) (page, perPage int) {
+	page, _ = strconv.Atoi(v.Get("page"))
+	perPage, _ = strconv.Atoi(v.Get("per_page"))
+	return page, perPage
+}
+
+// GET /sceniter/admin/optimization/jobs?state=queued,running&q=&page=&per_page=  (admin)
 //
-// Fronta převodů: úlohy, stav fronty (okno, důvod čekání) a počty podle stavu.
+// Stránka fronty převodů (bez plánů a profilů), stav fronty (okno, důvod
+// čekání), počty podle stavu a odhad zbývající doby.
 func (h *Handler) OptimizationJobs(w http.ResponseWriter, r *http.Request) {
-	var states []string
-	if raw := r.URL.Query().Get("state"); raw != "" {
-		states = strings.Split(raw, ",")
+	v := r.URL.Query()
+	q := service.JobsQuery{Search: strings.TrimSpace(v.Get("q"))}
+	if raw := v.Get("state"); raw != "" {
+		q.States = strings.Split(raw, ",")
 	}
-	res, err := h.Optimize.Jobs(r.Context(), states)
+	q.Page, q.PerPage = pageQuery(v)
+	res, err := h.Optimize.Jobs(r.Context(), q)
+	if writeOptimizeError(w, err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+// GET /sceniter/admin/optimization/shows?<filtry seznamu>  (admin)
+//
+// Doporučení seskupená podle seriálu (počet dílů, velikost, součet skóre).
+func (h *Handler) OptimizationShows(w http.ResponseWriter, r *http.Request) {
+	q, err := optimizeQuery(r.URL.Query())
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "optimize.query", "neplatný filtr")
+		return
+	}
+	res, err := h.Optimize.Shows(r.Context(), q)
 	if writeOptimizeError(w, err) {
 		return
 	}
@@ -155,8 +181,8 @@ func (h *Handler) OptimizationJobs(w http.ResponseWriter, r *http.Request) {
 //
 // {media_ids: [...]} zařadí vybrané soubory, {all: true} všechny výsledky
 // filtru z URL (stejné parametry jako GET /admin/optimization). Plán a
-// profil se uloží platné teď; převod běží jen v nočním okně a se zapnutou
-// frontou (OPTIMIZE_ENABLED).
+// profil se uloží platné teď; převod běží v časovém okně se zapnutou frontou
+// (nastavení v administraci), vynucená úloha kdykoli.
 func (h *Handler) EnqueueOptimization(w http.ResponseWriter, r *http.Request) {
 	q, err := optimizeQuery(r.URL.Query())
 	if err != nil {
@@ -236,11 +262,15 @@ func (h *Handler) ClearOptimizationJobs(w http.ResponseWriter, r *http.Request) 
 	writeJSON(w, http.StatusOK, map[string]int{"removed": n})
 }
 
-// GET /sceniter/admin/optimization/originals  (admin)
+// GET /sceniter/admin/optimization/originals?q=&page=&per_page=  (admin)
 //
-// Originály nahrazené převodem (v .originals) a volné místo na discích knihoven.
+// Stránka originálů nahrazených převodem (v .originals), součty za celý
+// filtr a volné místo na discích knihoven.
 func (h *Handler) OptimizationOriginals(w http.ResponseWriter, r *http.Request) {
-	res, err := h.Optimize.Originals(r.Context())
+	v := r.URL.Query()
+	q := service.OriginalsQuery{Search: strings.TrimSpace(v.Get("q"))}
+	q.Page, q.PerPage = pageQuery(v)
+	res, err := h.Optimize.Originals(r.Context(), q)
 	if writeOptimizeError(w, err) {
 		return
 	}

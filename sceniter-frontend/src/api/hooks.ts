@@ -33,6 +33,8 @@ import {
   type OptimizeEnqueueResult,
   type OptimizeJobAction,
   type OptimizeJobs,
+  type OptimizeJobsQuery,
+  type OptimizeShowList,
   type OptimizeOriginals,
   type OptimizeQueueSettings,
   type OptimizeProfiles,
@@ -466,13 +468,19 @@ export function useSaveOptimizationProfile() {
 }
 
 /** Fronta převodů; obnovuje se, dokud něco běží. */
-export function useOptimizationJobs() {
+/** Stránka fronty převodů (bez plánů), stav fronty, počty a odhad doby. */
+export function useOptimizationJobs(query: OptimizeJobsQuery = {}) {
   return useQuery({
-    queryKey: queryKeys.adminOptimizationJobs,
+    queryKey: queryKeys.adminOptimizationJobsPage(query),
     queryFn: async () => {
-      const res = await apiFetch<OptimizeJobs>(`${BASE}/admin/optimization/jobs`)
+      const params = new URLSearchParams()
+      if (query.state?.length) params.set('state', query.state.join(','))
+      if (query.q) params.set('q', query.q)
+      if (query.page && query.page > 1) params.set('page', String(query.page))
+      const res = await apiFetch<OptimizeJobs>(`${BASE}/admin/optimization/jobs?${params}`)
       return { ...res, jobs: list(res.jobs), status: { ...res.status, waiting_play: list(res.status.waiting_play) } }
     },
+    placeholderData: (prev) => prev,
     refetchInterval: (q) => {
       const c = q.state.data?.counts
       return c && (c.running || c.verifying || c.swapping || c.ready || c.queued) ? 5_000 : 30_000
@@ -522,14 +530,32 @@ export function useOptimizationJobAction() {
   })
 }
 
-/** Originály nahrazené převodem a volné místo na discích knihoven. */
-export function useOptimizationOriginals() {
+/** Stránka originálů nahrazených převodem, součty a volné místo na discích knihoven. */
+export function useOptimizationOriginals(q = '', page = 1) {
   return useQuery({
-    queryKey: queryKeys.adminOptimizationOriginals,
+    queryKey: queryKeys.adminOptimizationOriginalsPage(q, page),
     queryFn: async () => {
-      const res = await apiFetch<OptimizeOriginals>(`${BASE}/admin/optimization/originals`)
+      const params = new URLSearchParams()
+      if (q) params.set('q', q)
+      if (page > 1) params.set('page', String(page))
+      const res = await apiFetch<OptimizeOriginals>(`${BASE}/admin/optimization/originals?${params}`)
       return { ...res, items: list(res.items), disks: list(res.disks) }
     },
+    placeholderData: (prev) => prev,
+  })
+}
+
+/** Doporučení seskupená podle seriálu (stejné filtry jako seznam). */
+export function useOptimizationShows(filters: OptimizeFilters, page: number, enabled = true) {
+  return useQuery({
+    queryKey: queryKeys.adminOptimizationShows(filters, page),
+    queryFn: async () => {
+      const params = optimizeParams(filters, { page: String(page), per_page: '50' })
+      const res = await apiFetch<OptimizeShowList>(`${BASE}/admin/optimization/shows?${params}`)
+      return { ...res, items: list(res.items) }
+    },
+    placeholderData: (prev) => prev,
+    enabled,
   })
 }
 

@@ -150,6 +150,10 @@ type Runner struct {
 
 	wake chan struct{}
 
+	// OnChange se zavolá po výměně nebo obnově souboru (knihovna se změnila).
+	// Nastavit před Start.
+	OnChange func()
+
 	mu      sync.Mutex
 	sched   Schedule
 	cur     *active
@@ -763,7 +767,15 @@ func (r *Runner) swap(ctx context.Context, j storage.OptimizeJob) error {
 		r.streams.StopMedia(*j.MediaID)
 	}
 	_ = os.RemoveAll(workAbs)
+	r.changed()
 	return nil
+}
+
+// changed oznámí změnu souboru v knihovně.
+func (r *Runner) changed() {
+	if r.OnChange != nil {
+		r.OnChange()
+	}
 }
 
 // ErrState: úloha není ve stavu, ve kterém jde akce provést.
@@ -940,6 +952,7 @@ func (r *Runner) Restore(ctx context.Context, id uuid.UUID) error {
 	if r.streams != nil && j.MediaID != nil {
 		r.streams.StopMedia(*j.MediaID)
 	}
+	r.changed()
 	return nil
 }
 

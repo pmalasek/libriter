@@ -1,4 +1,4 @@
-import { ChevronLeftIcon, ChevronRightIcon, ListPlusIcon, Settings2Icon, SparklesIcon } from 'lucide-react'
+import { ListPlusIcon, Settings2Icon, SparklesIcon, XIcon } from 'lucide-react'
 import { useMemo, useState } from 'react'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
@@ -14,6 +14,7 @@ import {
   type OptimizeFilters,
   type OptimizeGoal,
   type OptimizeItem,
+  type OptimizeShow,
   type OptimizeTrack,
 } from 'sceniter-shared'
 import { EmptyState } from 'core-web/src/components/EmptyState'
@@ -35,7 +36,8 @@ import { Input } from 'core-web/src/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from 'core-web/src/components/ui/select'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'core-web/src/components/ui/table'
 import { cn } from 'core-web/src/lib/utils'
-import { useAdminLibraries, useEnqueueOptimization, useOptimization } from '@/api/hooks'
+import { useAdminLibraries, useEnqueueOptimization, useOptimization, useOptimizationShows } from '@/api/hooks'
+import { Pager, ScoreBadge } from './OptimizationParts'
 import { JobStateBadge, OptimizationOriginals, OptimizationQueue } from './OptimizationQueue'
 import { OptimizationProfilesDialog } from './OptimizationProfilesDialog'
 
@@ -54,6 +56,7 @@ function readFilters(sp: URLSearchParams): OptimizeFilters {
   return {
     goal: get('goal') as OptimizeGoal | undefined,
     library: get('library'),
+    show: get('show'),
     kind: get('kind') as OptimizeFilters['kind'],
     action: get('action') as OptimizeFilters['action'],
     operation: get('operation') as OptimizeFilters['operation'],
@@ -132,6 +135,8 @@ function Suggestions() {
   const filters = useMemo(() => readFilters(sp), [sp])
   const page = Math.max(1, Number(sp.get('page')) || 1)
   const data = useOptimization(filters, page)
+  const byShow = sp.get('group') === 'show' && !filters.show
+  const shows = useOptimizationShows(filters, page, byShow)
   const libraries = useAdminLibraries()
 
   const set = (key: string, value: string | undefined) =>
@@ -252,6 +257,29 @@ function Suggestions() {
           }}
           onBlur={(e) => setFilter('q', e.currentTarget.value.trim())}
         />
+        {filters.show ? (
+          <Button variant="secondary" size="sm" onClick={() => setFilter('show', undefined)}>
+            {t('video.admin.optimization.group.showFilter', { title: data.data?.items[0]?.title ?? '…' })}
+            <XIcon aria-label={t('video.admin.optimization.group.clearShow')} />
+          </Button>
+        ) : (
+          <nav className="inline-flex rounded-lg bg-muted p-1" aria-label={t('video.admin.optimization.group.label')}>
+            {(['files', 'show'] as const).map((g) => (
+              <button
+                key={g}
+                type="button"
+                onClick={() => set('group', g === 'show' ? 'show' : undefined)}
+                aria-pressed={(g === 'show') === byShow}
+                className={cn(
+                  'rounded-md px-3 py-1 text-sm font-medium text-muted-foreground transition-colors',
+                  (g === 'show') === byShow && 'bg-background text-foreground shadow-sm',
+                )}
+              >
+                {t(`video.admin.optimization.group.${g}`)}
+              </button>
+            ))}
+          </nav>
+        )}
       </div>
 
       <EnqueueBar
@@ -261,7 +289,29 @@ function Suggestions() {
         onDone={() => setSelected(new Set())}
       />
 
-      {data.isPending ? (
+      {byShow ? (
+        <ShowsView
+          filters={filters}
+          data={shows.data}
+          pending={shows.isPending}
+          error={shows.error}
+          usageDays={data.data?.usage_days ?? 90}
+          onRetry={() => void shows.refetch()}
+          onOpen={(id) =>
+            setSp(
+              (prev) => {
+                const next = new URLSearchParams(prev)
+                next.set('show', id)
+                next.delete('group')
+                next.delete('page')
+                return next
+              },
+              { replace: true },
+            )
+          }
+          onPage={(p) => set('page', p === 1 ? undefined : String(p))}
+        />
+      ) : data.isPending ? (
         <LoadingList count={6} />
       ) : data.error ? (
         <ErrorState error={data.error} onRetry={() => void data.refetch()} />
@@ -313,7 +363,7 @@ function Suggestions() {
           </div>
           <Pager
             page={data.data.page}
-            pages={Math.max(1, Math.ceil(data.data.total / data.data.per_page))}
+            perPage={data.data.per_page}
             total={data.data.total}
             onPage={(p) => set('page', p === 1 ? undefined : String(p))}
           />
@@ -449,6 +499,7 @@ function ItemRow({ item, selected, onSelect }: { item: OptimizeItem; selected: b
           )}
           <Badge variant={actionVariant[plan.action]}>{t(`video.admin.optimization.actions.${plan.action}`)}</Badge>
           {item.job ? <JobStateBadge state={item.job.state} progress={item.job.progress} /> : null}
+          <ScoreBadge score={item.score} />
         </div>
         <p className="break-all text-xs text-muted-foreground">{item.file_path}</p>
         <p className="text-xs text-muted-foreground">{item.library_name}</p>
@@ -553,23 +604,111 @@ function Proposal({ item }: { item: OptimizeItem }) {
   )
 }
 
-function Pager({ page, pages, total, onPage }: { page: number; pages: number; total: number; onPage: (p: number) => void }) {
+/** Doporučení po seriálech: díly k převodu, velikost a zařazení celého seriálu. */
+function ShowsView({
+  filters,
+  data,
+  pending,
+  error,
+  usageDays,
+  onRetry,
+  onOpen,
+  onPage,
+}: {
+  filters: OptimizeFilters
+  data: ReturnType<typeof useOptimizationShows>['data']
+  pending: boolean
+  error: Error | null
+  usageDays: number
+  onRetry: () => void
+  onOpen: (id: string) => void
+  onPage: (p: number) => void
+}) {
   const { t } = useTranslation()
+  const enqueue = useEnqueueOptimization()
+  if (pending) return <LoadingList count={6} />
+  if (error) return <ErrorState error={error} onRetry={onRetry} />
+  if (!data || data.items.length === 0) return <EmptyState title={t('video.admin.optimization.group.empty')} icon={SparklesIcon} />
+  const run = (show: OptimizeShow) =>
+    enqueue.mutate(
+      { filters: { ...filters, show: show.show_id }, all: true },
+      {
+        onSuccess: (res) =>
+          toast.success(t('video.admin.optimization.enqueue.done', { count: res.queued }), {
+            description: skippedText(res, t),
+          }),
+        onError: (err) => toast.error(err.message),
+      },
+    )
   return (
-    <div className="flex items-center justify-between gap-2 text-sm">
-      <span className="text-muted-foreground">{t('video.admin.optimization.total', { count: total })}</span>
-      <div className="flex items-center gap-2">
-        <Button variant="outline" size="sm" disabled={page <= 1} onClick={() => onPage(page - 1)}>
-          <ChevronLeftIcon />
-          {t('video.admin.optimization.prev')}
-        </Button>
-        <span className="tabular-nums">{t('video.admin.optimization.pageOf', { page, pages })}</span>
-        <Button variant="outline" size="sm" disabled={page >= pages} onClick={() => onPage(page + 1)}>
-          {t('video.admin.optimization.next')}
-          <ChevronRightIcon />
-        </Button>
+    <>
+      <div className="rounded-xl border">
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className="min-w-56">{t('video.admin.optimization.group.columns.show')}</TableHead>
+              <TableHead className="w-24 text-right">{t('video.admin.optimization.group.columns.episodes')}</TableHead>
+              <TableHead className="w-28 text-right">{t('video.admin.optimization.group.columns.toConvert')}</TableHead>
+              <TableHead className="w-28 text-right">
+                {t('video.admin.optimization.columns.usage', { days: usageDays })}
+              </TableHead>
+              <TableHead className="w-24 text-right">{t('video.admin.optimization.columns.size')}</TableHead>
+              <TableHead className="w-44 text-right">{t('video.admin.optimization.queue.actions')}</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {data.items.map((show) => (
+              <TableRow key={show.show_id} className="align-top">
+                <TableCell>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      className="font-medium text-primary underline-offset-4 hover:underline"
+                      onClick={() => onOpen(show.show_id)}
+                    >
+                      {show.title || t('video.admin.watching.unknownTitle')}
+                    </button>
+                    <ScoreBadge score={show.score} />
+                  </div>
+                  <p className="text-xs text-muted-foreground">{show.library_name}</p>
+                </TableCell>
+                <TableCell className="text-right text-sm tabular-nums">{show.files}</TableCell>
+                <TableCell className="text-right text-sm tabular-nums">
+                  {show.to_convert}
+                  {show.queued > 0 ? (
+                    <div className="text-xs text-muted-foreground">
+                      {t('video.admin.optimization.group.queued', { n: show.queued })}
+                    </div>
+                  ) : null}
+                </TableCell>
+                <TableCell className="text-right text-sm tabular-nums">
+                  {show.transcode_seconds > 0 ? formatDuration(show.transcode_seconds) : '–'}
+                </TableCell>
+                <TableCell className="text-right text-sm tabular-nums">{formatBytes(show.size_bytes)}</TableCell>
+                <TableCell className="text-right">
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    disabled={show.to_convert === 0 || enqueue.isPending}
+                    onClick={() => run(show)}
+                  >
+                    <ListPlusIcon />
+                    {t('video.admin.optimization.group.enqueue', { n: show.to_convert })}
+                  </Button>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
       </div>
-    </div>
+      <Pager
+        page={data.page}
+        perPage={data.per_page}
+        total={data.total}
+        label={t('video.admin.optimization.group.total', { count: data.total })}
+        onPage={onPage}
+      />
+    </>
   )
 }
 

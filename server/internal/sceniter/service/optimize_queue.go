@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"syscall"
@@ -124,7 +125,9 @@ type EnqueueResult struct {
 	Skipped map[string]int `json:"skipped"`
 }
 
-// Enqueue zařadí soubory do fronty s plánem a profilem platným teď.
+// Enqueue zařadí soubory do fronty s plánem, profilem a skóre platnými teď.
+// Zápis jde po dávkách v transakcích; zápis do knihovny se ověří jednou
+// na knihovnu (jednotlivou složku ověří převod, než začne).
 func (o *Optimization) Enqueue(ctx context.Context, q OptimizeQuery, req EnqueueRequest, by uuid.UUID) (*EnqueueResult, error) {
 	if o.queue == nil || o.files == nil {
 		return nil, ErrQueueUnavailable
@@ -142,6 +145,7 @@ func (o *Optimization) Enqueue(ctx context.Context, q OptimizeQuery, req Enqueue
 	items = q.Filter(items)
 	res := &EnqueueResult{Skipped: map[string]int{}}
 	writable := map[string]error{}
+	jobs := make([]*storage.OptimizeJob, 0, len(items))
 	for _, it := range items {
 		switch it.Plan.Action {
 		case optimize.ActionConvert, optimize.ActionOptional:
@@ -152,11 +156,11 @@ func (o *Optimization) Enqueue(ctx context.Context, q OptimizeQuery, req Enqueue
 			res.Skipped[SkipNotNeeded]++
 			continue
 		}
-		dir := it.FilePath[:max(strings.LastIndex(it.FilePath, "/"), 0)]
-		werr, ok := writable[dir]
+		lib, _, _ := strings.Cut(it.FilePath, "/")
+		werr, ok := writable[lib]
 		if !ok {
-			werr = o.files.Writable(it.FilePath)
-			writable[dir] = werr
+			werr = o.files.Writable(lib + "/.optimize-check")
+			writable[lib] = werr
 		}
 		if werr != nil {
 			res.Skipped[SkipReadOnly]++
@@ -166,16 +170,17 @@ func (o *Optimization) Enqueue(ctx context.Context, q OptimizeQuery, req Enqueue
 		prof, _ := json.Marshal(it.Profile)
 		size, mtime := parseVersion(it.Version)
 		id := it.MediaID
-		job := &storage.OptimizeJob{MediaID: &id, Kind: it.Kind, Title: jobTitle(it), SourcePath: it.FilePath,
-			SourceSize: size, SourceMtime: mtime, Profile: prof, Plan: plan, CreatedBy: &by}
-		switch err := o.store.InsertOptimizeJob(ctx, job); {
-		case errors.Is(err, storage.ErrConflict):
-			res.Skipped[SkipQueued]++
-		case err != nil:
-			return res, err
-		default:
-			res.Queued++
-		}
+		jobs = append(jobs, &storage.OptimizeJob{MediaID: &id, Kind: it.Kind, Title: jobTitle(it), SourcePath: it.FilePath,
+			SourceSize: size, SourceMtime: mtime, Profile: prof, Plan: plan, CreatedBy: &by, Score: it.Score.Value,
+			EstSeconds: math.Round(it.Score.Cost)})
+	}
+	inserted, conflicts, err := o.store.InsertOptimizeJobs(ctx, jobs)
+	res.Queued = inserted
+	if conflicts > 0 {
+		res.Skipped[SkipQueued] += conflicts
+	}
+	if err != nil {
+		return res, err
 	}
 	if res.Queued > 0 {
 		o.queue.Kick()
@@ -207,31 +212,81 @@ func jobTitle(it OptimizeItem) string {
 	return it.Title
 }
 
-// JobsResponse je fronta převodů pro administraci.
-type JobsResponse struct {
-	Jobs   []storage.OptimizeJob `json:"jobs"`
-	Status optimize.Status       `json:"status"`
-	Counts map[string]int        `json:"counts"`
+// JobsQuery vybírá úlohy fronty pro výpis.
+type JobsQuery struct {
+	States  []string
+	Search  string
+	Page    int
+	PerPage int
 }
 
-// Jobs vrátí úlohy fronty (rozpracované a posledních pár set hotových).
-func (o *Optimization) Jobs(ctx context.Context, states []string) (*JobsResponse, error) {
+// QueueSummary je odhad, kolik práce fronta ještě má.
+type QueueSummary struct {
+	// Pending: úlohy, které převod ještě čeká (fronta, běžící, pozastavené).
+	Pending int `json:"pending"`
+	// RemainingSeconds: odhad doby převodu všech čekajících úloh.
+	RemainingSeconds float64 `json:"remaining_seconds"`
+	// Nights: kolik časových oken to zabere (0 = okno není, převádí se kdykoli).
+	Nights int `json:"nights"`
+	// SourceSize: velikost čekajících souborů.
+	SourceSize int64 `json:"source_size"`
+	// Speeds: rychlosti použité v odhadu (změřené, nebo výchozí).
+	Speeds optimize.Speeds `json:"speeds"`
+}
+
+// JobsResponse je stránka fronty převodů pro administraci.
+type JobsResponse struct {
+	Jobs    []storage.OptimizeJob `json:"jobs"`
+	Total   int                   `json:"total"`
+	Page    int                   `json:"page"`
+	PerPage int                   `json:"per_page"`
+	Status  optimize.Status       `json:"status"`
+	Counts  map[string]int        `json:"counts"`
+	Summary QueueSummary          `json:"summary"`
+	// Clearable: dokončené úlohy, které smaže „Vyčistit dokončené“.
+	Clearable int `json:"clearable"`
+}
+
+// Jobs vrátí stránku úloh (bez plánů), stav fronty, počty a odhad doby.
+func (o *Optimization) Jobs(ctx context.Context, q JobsQuery) (*JobsResponse, error) {
 	if o.queue == nil {
 		return nil, ErrQueueUnavailable
 	}
-	jobs, err := o.store.ListOptimizeJobs(ctx, states, 500)
+	perPage, page := pageOf(q.Page, q.PerPage)
+	p, err := o.store.PageOptimizeJobs(ctx, storage.JobFilter{States: q.States, Search: q.Search, Page: page, PerPage: perPage})
 	if err != nil {
 		return nil, err
 	}
-	all, err := o.store.ListOptimizeJobs(ctx, nil, 100000)
+	counts, err := o.store.CountOptimizeJobs(ctx)
 	if err != nil {
 		return nil, err
 	}
-	counts := map[string]int{}
-	for _, j := range all {
-		counts[j.State]++
+	summary, err := o.summary(ctx)
+	if err != nil {
+		return nil, err
 	}
-	return &JobsResponse{Jobs: jobs, Status: o.queue.Status(), Counts: counts}, nil
+	clearable, err := o.store.CountFinishedOptimizeJobs(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return &JobsResponse{Jobs: p.Jobs, Total: p.Total, Page: page, PerPage: perPage, Status: o.queue.Status(),
+		Counts: counts, Summary: summary, Clearable: clearable}, nil
+}
+
+// summary odhadne zbývající dobu převodu fronty ze součtu odhadů úloh
+// (spočítaných při zařazení a přepočtu priority).
+func (o *Optimization) summary(ctx context.Context) (QueueSummary, error) {
+	e, err := o.store.OptimizeQueueEstimate(ctx)
+	if err != nil {
+		return QueueSummary{}, err
+	}
+	out := QueueSummary{Pending: e.Pending, RemainingSeconds: math.Round(e.Seconds), SourceSize: e.SourceSize,
+		Speeds: o.speeds(ctx)}
+	if s := o.queue.Schedule(); s.WindowStart != s.WindowEnd {
+		window := (s.WindowEnd - s.WindowStart + 24*60) % (24 * 60)
+		out.Nights = int(math.Ceil(out.RemainingSeconds / float64(window*60)))
+	}
+	return out, nil
 }
 
 // JobAction provede akci správce nad úlohou.
@@ -279,28 +334,46 @@ type DiskSpace struct {
 	Total     int64     `json:"total"`
 }
 
-// OriginalsResponse jsou originály a volné místo na discích knihoven.
-type OriginalsResponse struct {
-	Items     []OriginalItem `json:"items"`
-	TotalSize int64          `json:"total_size"`
-	Disks     []DiskSpace    `json:"disks"`
+// OriginalsQuery vybírá originály pro výpis.
+type OriginalsQuery struct {
+	Search  string
+	Page    int
+	PerPage int
 }
 
-// Originals vrátí originály, které jde obnovit nebo smazat.
-func (o *Optimization) Originals(ctx context.Context) (*OriginalsResponse, error) {
+// OriginalsResponse je stránka originálů, součty za celý filtr a volné
+// místo na discích knihoven.
+type OriginalsResponse struct {
+	Items      []OriginalItem `json:"items"`
+	Total      int            `json:"total"`
+	Page       int            `json:"page"`
+	PerPage    int            `json:"per_page"`
+	TotalSize  int64          `json:"total_size"`
+	ResultSize int64          `json:"result_size"`
+	Disks      []DiskSpace    `json:"disks"`
+}
+
+// originalsFilter vybírá hotové úlohy s uloženým originálem.
+func originalsFilter(search string) storage.JobFilter {
+	return storage.JobFilter{States: []string{storage.JobDone}, WithBackup: true, Search: search}
+}
+
+// Originals vrátí stránku originálů, které jde obnovit nebo smazat.
+func (o *Optimization) Originals(ctx context.Context, q OriginalsQuery) (*OriginalsResponse, error) {
 	if o.queue == nil || o.files == nil {
 		return nil, ErrQueueUnavailable
 	}
-	jobs, err := o.store.ListOptimizeJobs(ctx, []string{storage.JobDone}, 100000)
+	perPage, page := pageOf(q.Page, q.PerPage)
+	f := originalsFilter(q.Search)
+	f.Page, f.PerPage = page, perPage
+	p, err := o.store.PageOptimizeJobs(ctx, f)
 	if err != nil {
 		return nil, err
 	}
-	out := &OriginalsResponse{Items: []OriginalItem{}, Disks: []DiskSpace{}}
-	for _, j := range jobs {
-		if j.BackupPath == nil {
-			continue
-		}
-		it := OriginalItem{JobID: j.ID, MediaID: j.MediaID, Title: j.Title, Path: *j.BackupPath,
+	out := &OriginalsResponse{Items: []OriginalItem{}, Disks: []DiskSpace{}, Total: p.Total, Page: page, PerPage: perPage,
+		TotalSize: p.BackupSize, ResultSize: p.ResultSize}
+	for _, j := range p.Jobs {
+		it := OriginalItem{JobID: j.ID, MediaID: j.MediaID, Title: j.Title, Path: deref(j.BackupPath),
 			SourcePath: j.SourcePath, TargetPath: deref(j.TargetPath), FinishedAt: j.FinishedAt}
 		if j.BackupSize != nil {
 			it.Size = *j.BackupSize
@@ -308,7 +381,6 @@ func (o *Optimization) Originals(ctx context.Context) (*OriginalsResponse, error
 		if j.ResultSize != nil {
 			it.ResultSize = *j.ResultSize
 		}
-		out.TotalSize += it.Size
 		out.Items = append(out.Items, it)
 	}
 	libs, err := o.store.ListLibraries(ctx, false)
@@ -333,9 +405,4 @@ func (o *Optimization) ClearFinished(ctx context.Context) (int, error) {
 		return 0, ErrQueueUnavailable
 	}
 	return o.store.ClearFinishedOptimizeJobs(ctx)
-}
-
-// ActiveJobs vrátí rozpracované úlohy podle souboru (pro seznam doporučení).
-func (o *Optimization) ActiveJobs(ctx context.Context) (map[uuid.UUID]storage.OptimizeJob, error) {
-	return o.store.ActiveOptimizeJobs(ctx)
 }

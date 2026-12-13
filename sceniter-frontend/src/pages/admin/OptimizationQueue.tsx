@@ -28,6 +28,7 @@ import {
 import { Button } from 'core-web/src/components/ui/button'
 import { Input } from 'core-web/src/components/ui/input'
 import { Label } from 'core-web/src/components/ui/label'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from 'core-web/src/components/ui/select'
 import { Switch } from 'core-web/src/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'core-web/src/components/ui/table'
 import { cn } from 'core-web/src/lib/utils'
@@ -38,6 +39,10 @@ import {
   useOptimizationOriginals,
   useSaveOptimizationSettings,
 } from '@/api/hooks'
+import { Pager, ScoreBadge } from './OptimizationParts'
+
+const ALL = 'all'
+const FILTER_STATES: OptimizeJobState[] = ['queued', 'running', 'ready', 'paused', 'done', 'error', 'cancelled', 'restored']
 
 const stateTone: Record<OptimizeJobState, string> = {
   queued: 'bg-muted text-muted-foreground',
@@ -120,19 +125,20 @@ function useJobAction() {
 /** Fronta převodů: stav fronty a úlohy s postupem a akcemi. */
 export function OptimizationQueue() {
   const { t } = useTranslation()
-  const jobs = useOptimizationJobs()
+  const [stateFilter, setStateFilter] = useState<OptimizeJobState | undefined>()
+  const [q, setQ] = useState('')
+  const [page, setPage] = useState(1)
+  const jobs = useOptimizationJobs({ state: stateFilter ? [stateFilter] : undefined, q, page })
   const action = useJobAction()
   const [confirm, setConfirm] = useState<{ job: OptimizeJob; action: OptimizeJobAction } | null>(null)
   const clear = useClearOptimizationJobs()
 
   if (jobs.isPending) return <LoadingList count={4} />
   if (jobs.error) return <ErrorState error={jobs.error} onRetry={() => void jobs.refetch()} />
-  const { status, counts } = jobs.data
+  const { status, counts, summary } = jobs.data
   const waiting = new Set(status.waiting_play)
   // Dokončené úlohy, které vyčištění smaže (hotové s originálem zůstanou).
-  const finished = jobs.data.jobs.filter(
-    (j) => j.state === 'restored' || j.state === 'error' || j.state === 'cancelled' || (j.state === 'done' && !j.backup_path),
-  ).length
+  const finished = jobs.data.clearable
 
   return (
     <div className="space-y-4">
@@ -180,6 +186,63 @@ export function OptimizationQueue() {
             </Button>
           ) : null}
         </div>
+        {summary.pending > 0 ? (
+          <p className="mt-1 text-sm">
+            {t('video.admin.optimization.queue.remaining', {
+              count: summary.pending,
+              time: formatDuration(summary.remaining_seconds),
+              size: formatBytes(summary.source_size),
+            })}
+            {summary.nights > 0 ? ` ${t('video.admin.optimization.queue.nights', { count: summary.nights })}` : ''}
+            <span className="text-xs text-muted-foreground">
+              {' '}
+              {summary.speeds.measured
+                ? t('video.admin.optimization.queue.speedMeasured', { speed: summary.speeds.encode.toFixed(1) })
+                : t('video.admin.optimization.queue.speedDefault')}
+            </span>
+          </p>
+        ) : null}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Select
+          value={stateFilter ?? ALL}
+          onValueChange={(v) => {
+            setStateFilter(v === ALL ? undefined : (v as OptimizeJobState))
+            setPage(1)
+          }}
+        >
+          <SelectTrigger className="w-auto min-w-40" aria-label={t('video.admin.optimization.queue.state')}>
+            <SelectValue />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value={ALL}>{t('video.admin.optimization.queue.allStates')}</SelectItem>
+            {FILTER_STATES.map((s) => (
+              <SelectItem key={s} value={s}>
+                {t(`video.admin.optimization.jobStates.${s}`)}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Input
+          className="w-56"
+          type="search"
+          defaultValue={q}
+          placeholder={t('video.admin.optimization.search')}
+          aria-label={t('video.admin.optimization.search')}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') {
+              setQ(e.currentTarget.value.trim())
+              setPage(1)
+            }
+          }}
+          onBlur={(e) => {
+            if (e.currentTarget.value.trim() !== q) {
+              setQ(e.currentTarget.value.trim())
+              setPage(1)
+            }
+          }}
+        />
       </div>
 
       {jobs.data.jobs.length === 0 ? (
@@ -210,6 +273,16 @@ export function OptimizationQueue() {
                         <ZapIcon className="size-3" />
                         {t('video.admin.optimization.queue.forced')}
                       </span>
+                    ) : null}
+                    {job.state === 'queued' ? (
+                      <div className="mt-1 flex flex-wrap items-center gap-2">
+                        <ScoreBadge score={job.score} />
+                        {job.est_seconds > 0 ? (
+                          <span className="text-xs text-muted-foreground">
+                            {t('video.admin.optimization.queue.estimate', { time: formatDuration(job.est_seconds) })}
+                          </span>
+                        ) : null}
+                      </div>
                     ) : null}
                     {job.state === 'running' ? <JobProgress job={job} suspended={status.current === job.id && status.suspended} /> : null}
                     {job.state === 'ready' && waiting.has(job.id) ? (
@@ -250,6 +323,7 @@ export function OptimizationQueue() {
           </Table>
         </div>
       )}
+      <Pager page={jobs.data.page} perPage={jobs.data.per_page} total={jobs.data.total} onPage={setPage} />
 
       <ConfirmJobAction
         confirm={confirm}
@@ -364,7 +438,9 @@ function ConfirmJobAction({
 /** Originály nahrazené převodem: obnova nebo ruční smazání, volné místo. */
 export function OptimizationOriginals() {
   const { t } = useTranslation()
-  const originals = useOptimizationOriginals()
+  const [q, setQ] = useState('')
+  const [page, setPage] = useState(1)
+  const originals = useOptimizationOriginals(q, page)
   const action = useJobAction()
   const [confirm, setConfirm] = useState<{ job: { id: string; title: string }; action: OptimizeJobAction } | null>(null)
 
@@ -380,7 +456,7 @@ export function OptimizationOriginals() {
         <div className="rounded-xl border p-3">
           <div className="text-2xl font-semibold tabular-nums">{formatBytes(data.total_size)}</div>
           <div className="text-sm text-muted-foreground">
-            {t('video.admin.optimization.originals.total', { count: data.items.length })}
+            {t('video.admin.optimization.originals.total', { count: data.total })}
           </div>
         </div>
         {data.disks.map((d) => (
@@ -392,6 +468,26 @@ export function OptimizationOriginals() {
           </div>
         ))}
       </div>
+
+      <Input
+        className="w-56"
+        type="search"
+        defaultValue={q}
+        placeholder={t('video.admin.optimization.search')}
+        aria-label={t('video.admin.optimization.search')}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') {
+            setQ(e.currentTarget.value.trim())
+            setPage(1)
+          }
+        }}
+        onBlur={(e) => {
+          if (e.currentTarget.value.trim() !== q) {
+            setQ(e.currentTarget.value.trim())
+            setPage(1)
+          }
+        }}
+      />
 
       {data.items.length === 0 ? (
         <EmptyState title={t('video.admin.optimization.originals.empty')} icon={ArchiveRestoreIcon} />
@@ -441,6 +537,7 @@ export function OptimizationOriginals() {
           </Table>
         </div>
       )}
+      <Pager page={data.page} perPage={data.per_page} total={data.total} onPage={setPage} />
       <ConfirmJobAction confirm={confirm} onClose={() => setConfirm(null)} onConfirm={(c) => action.run(c.job.id, c.action)} />
     </div>
   )
