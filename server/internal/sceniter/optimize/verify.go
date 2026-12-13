@@ -79,16 +79,19 @@ func Verify(out *storage.Probe, plan Plan, srcDuration float64, srcSize, outSize
 	if gotSubs != wantSubs {
 		return fmt.Errorf("výsledek má %d titulkových stop, plán %d", gotSubs, wantSubs)
 	}
-	if srcDuration > 0 {
-		tolerance := math.Max(2, srcDuration*0.01)
-		if math.Abs(out.DurationSec-srcDuration) > tolerance {
-			return fmt.Errorf("délka výsledku %.1f s, originál %.1f s", out.DurationSec, srcDuration)
-		}
+	if srcDuration > 0 && !SameDuration(out.DurationSec, srcDuration) {
+		return fmt.Errorf("délka výsledku %.1f s, originál %.1f s", out.DurationSec, srcDuration)
 	}
 	if plan.Priority == PrioritySpace && outSize >= srcSize {
 		return fmt.Errorf("%w (%d ≥ %d B)", ErrNotSmaller, outSize, srcSize)
 	}
 	return nil
+}
+
+// SameDuration řekne, jestli délka výsledku odpovídá originálu
+// (tolerance 2 s nebo 1 %, co je víc).
+func SameDuration(out, src float64) bool {
+	return math.Abs(out-src) <= math.Max(2, src*0.01)
 }
 
 // DecodeCheck dekóduje začátek a konec výsledku (každý úsek sample s).

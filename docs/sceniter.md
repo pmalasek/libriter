@@ -403,7 +403,10 @@ Postup úlohy:
 2. převede do skryté pracovní složky `<knihovna>/.optimize/<úloha>` (stejný
    souborový systém, skener ji přeskakuje); externí titulky nejdřív do UTF-8,
 3. ověří výstup: ffprobe (délka, stopy, jazyky, kanály, rozměry) a kontrolní
-   dekódování začátku a konce; při cíli *jen úspora* nesmí být výstup větší,
+   dekódování začátku a konce; při cíli *jen úspora* nesmí být výstup větší.
+   Délka smí se zdrojem nesedět o 2 s nebo 1 %; když nesedí, změří se
+   skutečná délka originálu jeho přečtením bez převodu (hlavička AVI bývá
+   špatně) a výstup se porovná s ní,
 4. počká, dokud se soubor přehrává,
 5. pod zámkem skeneru zapíše plán přesunů do úlohy, originál a vložené externí
    titulky přesune do `<knihovna>/.originals/…`, výstup na místo

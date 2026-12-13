@@ -684,6 +684,19 @@ func (r *Runner) run(ctx context.Context, j *storage.OptimizeJob, a *active) {
 		return
 	}
 	probe := scanner.Probe(ctx, r.ffprobe, out)
+	if probe != nil && probe.Error == "" && duration > 0 && !SameDuration(probe.DurationSec, duration) {
+		// Hlavička zdroje (typicky AVI s neúplným indexem) může délku
+		// uvádět špatně. Rozhoduje skutečná délka změřená čtením souboru.
+		if measured, err := r.measure(ctx, a, src); err != nil {
+			r.log.Warn("změření délky originálu", "job", j.ID, "err", err)
+		} else {
+			r.log.Info("délka originálu změřena", "job", j.ID, "soubor", j.SourcePath,
+				"hlavička", duration, "změřeno", measured, "výsledek", probe.DurationSec)
+			if measured > 0 {
+				duration = measured
+			}
+		}
+	}
 	if err := Verify(probe, plan, duration, j.SourceSize, info.Size()); err != nil {
 		failed(err)
 		return
@@ -763,6 +776,14 @@ func (r *Runner) exec(ctx context.Context, a *active, args []string, duration fl
 		return fmt.Errorf("%v: %s", err, tail(stderr.String(), 800))
 	}
 	return nil
+}
+
+// measure změří skutečnou délku zdroje: přečte ho celý bez převodu a vezme
+// poslední čas z -progress.
+func (r *Runner) measure(ctx context.Context, a *active, src string) (float64, error) {
+	var last float64
+	err := r.exec(ctx, a, MeasureCommand(src), 0, func(outSec, _ float64) { last = outSec })
+	return last, err
 }
 
 type limitWriter struct {

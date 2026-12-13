@@ -216,6 +216,16 @@ func ExtractCommand(source string, idx int, op, workDir string) []string {
 		"-map", "0:" + strconv.Itoa(idx), "-c:s", codec, "-f", format, filepath.Join(workDir, ExtractName(idx, op))}
 }
 
+// MeasureCommand přečte celý zdroj bez převodu (kopie do null), aby
+// -progress ukázal jeho skutečnou délku. Hlavička (hlavně u AVI) může mít
+// délku špatně, viz MeasuredDuration.
+func MeasureCommand(source string) []string {
+	return []string{"-nostdin", "-hide_banner", "-loglevel", "error",
+		"-protocol_whitelist", "file", "-i", source,
+		"-map", "0:v?", "-map", "0:a?", "-c", "copy",
+		"-progress", "pipe:1", "-nostats", "-f", "null", "-"}
+}
+
 // Extracted vrátí titulky, které plán vyjímá vedle videa (pro výměnu).
 func Extracted(plan Plan, workDir string) []scanner.ExtractedSub {
 	var out []scanner.ExtractedSub
