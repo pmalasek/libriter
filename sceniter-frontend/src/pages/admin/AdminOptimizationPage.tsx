@@ -528,6 +528,7 @@ function Proposal({ item }: { item: OptimizeItem }) {
           ? t('video.admin.optimization.videoEncode', { width: plan.video.width, height: plan.video.height })
           : t('video.admin.optimization.videoCopy')}
         {plan.video.deinterlace ? `, ${t('video.admin.optimization.deinterlace')}` : ''}
+        {plan.video.tone_map ? `, ${t('video.admin.optimization.toneMap')}` : ''}
       </div>
       <div className="text-xs text-muted-foreground">{audio}</div>
       {subsIn > 0 ? (

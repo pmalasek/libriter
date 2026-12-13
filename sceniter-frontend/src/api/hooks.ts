@@ -503,6 +503,15 @@ export function useSaveOptimizationSettings() {
   })
 }
 
+/** Smaže z fronty dokončené úlohy (hotové s originálem zůstanou). */
+export function useClearOptimizationJobs() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: () => apiFetch<{ removed: number }>(`${BASE}/admin/optimization/jobs/clear`, { method: 'POST' }),
+    onSettled: () => qc.invalidateQueries({ queryKey: queryKeys.adminOptimization }),
+  })
+}
+
 /** Akce nad úlohou (pozastavit, zrušit, opakovat, spustit hned, obnovit originál, smazat originál). */
 export function useOptimizationJobAction() {
   const qc = useQueryClient()

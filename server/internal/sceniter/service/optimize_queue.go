@@ -326,6 +326,15 @@ func (o *Optimization) Originals(ctx context.Context) (*OriginalsResponse, error
 	return out, nil
 }
 
+// ClearFinished smaže z fronty dokončené úlohy (zrušené, chybné, obnovené
+// a hotové bez originálu) a vrátí jejich počet.
+func (o *Optimization) ClearFinished(ctx context.Context) (int, error) {
+	if o.queue == nil {
+		return 0, ErrQueueUnavailable
+	}
+	return o.store.ClearFinishedOptimizeJobs(ctx)
+}
+
 // ActiveJobs vrátí rozpracované úlohy podle souboru (pro seznam doporučení).
 func (o *Optimization) ActiveJobs(ctx context.Context) (map[uuid.UUID]storage.OptimizeJob, error) {
 	return o.store.ActiveOptimizeJobs(ctx)

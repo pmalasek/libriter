@@ -291,7 +291,7 @@ nedopočítávají.
 | Vrstva | Hodnota |
 |---|---|
 | Kontejner | MP4, `+faststart` |
-| Obraz | H.264 High, 8 bitů, `yuv420p`, x264 `slow`, CRF 21 film / 23 díl; nejvýš 1280×720 film / 640×360 díl, nikdy nezvětšovat, čtvercové pixely, prokládaný obraz `bwdif` |
+| Obraz | H.264 High, 8 bitů, `yuv420p`, x264 `slow`, CRF 21 film / 23 díl; nejvýš 1280×720 film / 640×360 díl, nikdy nezvětšovat, čtvercové pixely, prokládaný obraz `bwdif`; HDR (HDR10, HLG) → SDR BT.709 tone mappingem (`zscale` + `tonemap=hable`) |
 | Zvuk | první a výchozí AAC stereo (160 kb/s film / 128 kb/s díl) pro každý jazyk; původní AC3 / E-AC3 / AAC 5.1 beze změny jako další stopa, DTS → AC3 5.1 640 kb/s |
 | Titulky | vložené textové (SRT, WebVTT) a externí `.srt` / `.vtt` vedle videa → do MP4 jako `mov_text`; ASS/SSA → vyjmout vedle videa jako `Film.<jazyk>.ass`; obrázkové PGS/VobSub → k ruční kontrole, soubor zůstane MKV |
 | Ostatní | kapitoly, jazyky, názvy stop, příznaky výchozí / vynucené |
@@ -300,8 +300,11 @@ Zásah je vždy nejmenší možný: vyhovující soubor zůstane, kvůli obalu, 
 nebo titulkům se jen přebalí (obraz se kopíruje), obraz se překóduje jen při
 nekompatibilním kodeku (Xvid, MPEG-2, 10bit…) nebo rozměrech nad cílem.
 HEVC v cílové velikosti se nepřevádí automaticky (H.264 by soubor zvětšil),
-seznam ukáže dopad na web. HDR, 7.1 / Atmos, obrázkové titulky a soubory bez
-údajů z ffprobe jsou k ruční kontrole.
+seznam ukáže dopad na web. HDR se vždy překóduje na SDR – přímo ho hraje jen
+HDR televize, jinde má vybledlé barvy; HDR vzhled se tím ztratí. Dolby Vision
+profil 5 (bez HDR10 vrstvy) tone mapping správně nepřevede – výsledek
+zkontrolujte. 7.1 / Atmos, obrázkové titulky a soubory bez údajů z ffprobe
+jsou k ruční kontrole.
 
 ### Stránka Optimalizace
 
@@ -319,6 +322,8 @@ seznam ukáže dopad na web. HDR, 7.1 / Atmos, obrázkové titulky a soubory bez
 - **Fronta převodů** – stav fronty (zapnutá, okno, proč stojí), úlohy
   s postupem, rychlostí, odhadem dokončení, velikostmi a chybou. Akce
   pozastavit, pokračovat, zrušit, zkusit znovu, obnovit originál.
+  **Vyčistit dokončené** smaže z fronty zrušené, chybné, obnovené a hotové
+  úlohy bez originálu; hotové s originálem zůstanou kvůli obnově.
 - **Originály** – nahrazené originály s velikostmi a skutečně volným místem
   v každé knihovně; obnovit, nebo ručně smazat (nevratné). Nic se nemaže samo.
 
@@ -404,7 +409,8 @@ Vše pod `/api/v1/sceniter`. Přehrávací cesty nesou streamovací token v adre
 | `GET /admin/optimization?goal=&library=&kind=&action=&operation=&priority=&client=&surround=&q=&page=` | admin | Doporučení převodu s počty (jen čtení) |
 | `GET\|PUT /admin/optimization/profiles` | admin | Profily převodu; `PUT {kind, library_id?, show_id?, profile}`, `profile: null` přepis smaže |
 | `GET /admin/optimization/jobs`, `POST /admin/optimization/jobs?<filtry>` `{media_ids, all}` | admin | Fronta a její stav; zařazení vybraných nebo všech podle filtru (503 = fronta není k dispozici) |
-| `POST /admin/optimization/jobs/{id}/{pause\|resume\|cancel\|retry\|restore\|delete_original}` | admin | Akce nad úlohou (409 = v tomto stavu nejde) |
+| `POST /admin/optimization/jobs/{id}/{pause\|resume\|cancel\|retry\|force\|restore\|delete_original}` | admin | Akce nad úlohou (409 = v tomto stavu nejde) |
+| `POST /admin/optimization/jobs/clear` | admin | Smaže dokončené úlohy (zrušené, chybné, obnovené, hotové bez originálu) → `{removed}` |
 | `GET /admin/optimization/originals` | admin | Uložené originály a volné místo po knihovnách |
 | `GET /admin/watching/{userId}?days=90` | admin | Sledování jednoho uživatele po dnech: titul (u epizody seriál, řada a díl), sekundy, první a poslední čas |
 

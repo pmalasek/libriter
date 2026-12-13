@@ -84,7 +84,8 @@ nečíst znovu všechny soubory z NAS.
 | H.264, jen AC3 5.1, web převádí zvuk | Ponechat obraz i AC3, doplnit AAC stereo |
 | HEVC přehrávané přímo na TV | Ponechat při cíli kompatibility, ukázat dopad na web |
 | Často převáděné Xvid nebo HEVC na webu | Převést obraz do H.264, zvuk posoudit samostatně |
-| Neznámé stopy, HDR bez prověřeného převodu, nepřenositelné titulky | Ruční kontrola, vyřadit z dávky |
+| Neznámé stopy, nepřenositelné titulky | Ruční kontrola, vyřadit z dávky |
+| HDR (HDR10, HLG) | Překódovat na SDR tone mappingem (`zscale` + `tonemap=hable`) |
 
 - [x] Na `/admin/optimization` zobrazit počty a stránkovaný seznam. Uvést
   titul, díl, soubor, velikost, rozlišení, stopy, důvod, navržený výstup,
@@ -166,8 +167,8 @@ převod.
   Neprovádět automatickou náhradu. Totéž platí pro neověřené 7.1, Atmos,
   obrázkové titulky či ztrátu formátování titulků. *Stav: DTS 5.1 se
   v dávce nahradí AC3 5.1 640 kb/s (seznam to označí jako ztrátové, originál
-  zůstává v `.originals/`); 7.1, Atmos, HDR a obrázkové titulky jdou
-  k ruční kontrole.*
+  zůstává v `.originals/`); HDR se překóduje na SDR tone mappingem;
+  7.1, Atmos a obrázkové titulky jdou k ruční kontrole.*
 - [x] Zkontrolovat všechny jazyky, názvy stop, výchozí a vynucené příznaky,
   kapitoly, vložené i externí titulky (pravidlo pro titulky viz rozhodnutí
   nahoře). Rozšířit `scanner/probe.go` o chybějící

@@ -1,4 +1,4 @@
-import { ArchiveRestoreIcon, ListChecksIcon, PauseIcon, PlayIcon, RotateCcwIcon, Trash2Icon, XIcon, ZapIcon } from 'lucide-react'
+import { ArchiveRestoreIcon, BrushCleaningIcon, ListChecksIcon, PauseIcon, PlayIcon, RotateCcwIcon, Trash2Icon, XIcon, ZapIcon } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -31,7 +31,13 @@ import { Label } from 'core-web/src/components/ui/label'
 import { Switch } from 'core-web/src/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'core-web/src/components/ui/table'
 import { cn } from 'core-web/src/lib/utils'
-import { useOptimizationJobAction, useOptimizationJobs, useOptimizationOriginals, useSaveOptimizationSettings } from '@/api/hooks'
+import {
+  useClearOptimizationJobs,
+  useOptimizationJobAction,
+  useOptimizationJobs,
+  useOptimizationOriginals,
+  useSaveOptimizationSettings,
+} from '@/api/hooks'
 
 const stateTone: Record<OptimizeJobState, string> = {
   queued: 'bg-muted text-muted-foreground',
@@ -117,11 +123,16 @@ export function OptimizationQueue() {
   const jobs = useOptimizationJobs()
   const action = useJobAction()
   const [confirm, setConfirm] = useState<{ job: OptimizeJob; action: OptimizeJobAction } | null>(null)
+  const clear = useClearOptimizationJobs()
 
   if (jobs.isPending) return <LoadingList count={4} />
   if (jobs.error) return <ErrorState error={jobs.error} onRetry={() => void jobs.refetch()} />
   const { status, counts } = jobs.data
   const waiting = new Set(status.waiting_play)
+  // Dokončené úlohy, které vyčištění smaže (hotové s originálem zůstanou).
+  const finished = jobs.data.jobs.filter(
+    (j) => j.state === 'restored' || j.state === 'error' || j.state === 'cancelled' || (j.state === 'done' && !j.backup_path),
+  ).length
 
   return (
     <div className="space-y-4">
@@ -143,13 +154,32 @@ export function OptimizationQueue() {
             ? ` ${t(`video.admin.optimization.queue.holds.${status.hold}`, { defaultValue: '' })}`
             : ''}
         </p>
-        <p className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-          {(Object.keys(counts) as OptimizeJobState[]).map((s) => (
-            <span key={s}>
-              {t(`video.admin.optimization.jobStates.${s}`)}: <span className="tabular-nums">{counts[s]}</span>
-            </span>
-          ))}
-        </p>
+        <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1">
+          <p className="flex flex-1 flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
+            {(Object.keys(counts) as OptimizeJobState[]).map((s) => (
+              <span key={s}>
+                {t(`video.admin.optimization.jobStates.${s}`)}: <span className="tabular-nums">{counts[s]}</span>
+              </span>
+            ))}
+          </p>
+          {finished > 0 ? (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={clear.isPending}
+              title={t('video.admin.optimization.queue.clearFinishedHint')}
+              onClick={() =>
+                clear.mutate(undefined, {
+                  onSuccess: (r) => toast.success(t('video.admin.optimization.queue.clearedDone', { count: r.removed })),
+                  onError: (err) => toast.error(err.message),
+                })
+              }
+            >
+              <BrushCleaningIcon />
+              {t('video.admin.optimization.queue.clearFinished', { n: finished })}
+            </Button>
+          ) : null}
+        </div>
       </div>
 
       {jobs.data.jobs.length === 0 ? (

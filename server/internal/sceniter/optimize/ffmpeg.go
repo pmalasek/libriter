@@ -84,10 +84,25 @@ func Command(plan Plan, p Profile, mf model.MediaFile, in Inputs) []string {
 		}
 		// Čtvercové pixely (anamorfní zdroj) a rámeček podle plánu; plán už
 		// počítá s otočením, které ffmpeg při dekódování použije sám.
-		vf = append(vf, fmt.Sprintf("scale=%d:%d:flags=lanczos", plan.Video.Width, plan.Video.Height), "setsar=1",
-			"format=yuv420p")
+		if t := plan.Video.ToneMap; t != "" {
+			// HDR → SDR: zmenšit (ještě v PQ/HLG), převést do lineárního
+			// světla, tone mapping (hable) v BT.709, zpět na BT.709 limited.
+			// Barevné údaje zdroje se zadají výslovně – soubory je často
+			// nemají u snímků vyplněné.
+			vf = append(vf,
+				fmt.Sprintf("zscale=w=%d:h=%d:f=lanczos:tin=%s:min=2020_ncl:pin=2020:rin=limited:t=linear:npl=100",
+					plan.Video.Width, plan.Video.Height, t),
+				"format=gbrpf32le", "zscale=p=709", "tonemap=tonemap=hable:desat=0",
+				"zscale=t=709:m=709:r=limited", "setsar=1", "format=yuv420p")
+		} else {
+			vf = append(vf, fmt.Sprintf("scale=%d:%d:flags=lanczos", plan.Video.Width, plan.Video.Height), "setsar=1",
+				"format=yuv420p")
+		}
 		args = append(args, "-c:v", "libx264", "-preset", p.Preset, "-crf", strconv.Itoa(p.CRF),
 			"-profile:v", "high", "-pix_fmt", "yuv420p", "-vf", strings.Join(vf, ","))
+		if plan.Video.ToneMap != "" {
+			args = append(args, "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709")
+		}
 	} else {
 		args = append(args, "-c:v", "copy")
 	}

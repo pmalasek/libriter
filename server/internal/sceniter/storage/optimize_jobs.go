@@ -229,6 +229,22 @@ type JobUpdate struct {
 	Forced *bool
 }
 
+// FinishedStates jsou stavy úloh, se kterými už fronta nic nedělá.
+var FinishedStates = []string{JobDone, JobRestored, JobError, JobCancelled}
+
+// ClearFinishedOptimizeJobs smaže z fronty dokončené úlohy: zrušené,
+// chybné, obnovené a hotové bez uloženého originálu. Hotové s originálem
+// zůstanou – jde je ještě obnovit (Originály).
+func (s *Store) ClearFinishedOptimizeJobs(ctx context.Context) (int, error) {
+	res, err := s.db.ExecContext(ctx, `DELETE FROM sc_optimize_jobs
+		WHERE state IN ('restored', 'error', 'cancelled') OR (state = 'done' AND backup_path IS NULL)`)
+	if err != nil {
+		return 0, fmt.Errorf("clear optimize jobs: %w", err)
+	}
+	n, err := res.RowsAffected()
+	return int(n), err
+}
+
 // UpdateOptimizeJob změní stav úlohy na to (prázdné = ponechat) a údaje u,
 // jen když je úloha v jednom ze stavů from (prázdné = v libovolném).
 // Vrací, jestli se úloha změnila.

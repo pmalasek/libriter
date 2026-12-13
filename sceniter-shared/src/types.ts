@@ -767,7 +767,15 @@ export interface OptimizePlan {
   reasons: string[]
   lossy: string[]
   container: string
-  video: { op: 'copy' | 'encode'; source: number; width: number; height: number; deinterlace?: boolean }
+  video: {
+    op: 'copy' | 'encode'
+    source: number
+    width: number
+    height: number
+    deinterlace?: boolean
+    /** Přenosová funkce HDR zdroje – převod ho tone mappingem převede na SDR. */
+    tone_map?: string
+  }
   audio: OptimizeAudioPlan[]
   subtitles: OptimizeSubtitlePlan[]
   /** Režim přehrávání podle klienta před převodem a po něm (web, safari, tvos, androidtv, androidtv_surround). */

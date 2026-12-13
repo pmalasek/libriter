@@ -23,6 +23,7 @@ const (
 	AuditOptimizeEnqueue = "sceniter.optimize_enqueue"
 	AuditOptimizeJob     = "sceniter.optimize_job"
 	AuditOptimizeQueue   = "sceniter.optimize_queue"
+	AuditOptimizeClear   = "sceniter.optimize_clear"
 	auditTargetJob       = "sceniter_optimize_job"
 )
 
@@ -218,6 +219,21 @@ func (h *Handler) SaveOptimizationSettings(w http.ResponseWriter, r *http.Reques
 		TargetType: auditTargetJob, TargetID: "queue", Details: out})
 	slog.Info("sceniter: nastavení fronty převodů", "zapnuta", out.Enabled, "od", out.WindowStart, "do", out.WindowEnd)
 	writeJSON(w, http.StatusOK, out)
+}
+
+// POST /sceniter/admin/optimization/jobs/clear  (admin)
+//
+// Smaže z fronty dokončené úlohy: zrušené, chybné, obnovené a hotové, jejichž
+// originál už je smazaný. Hotové s originálem zůstanou (jde je obnovit).
+func (h *Handler) ClearOptimizationJobs(w http.ResponseWriter, r *http.Request) {
+	n, err := h.Optimize.ClearFinished(r.Context())
+	if writeOptimizeError(w, err) {
+		return
+	}
+	h.Audit.Record(r.Context(), userID(r), coreservice.AuditEvent{Action: AuditOptimizeClear,
+		TargetType: auditTargetJob, TargetID: "queue", Details: map[string]int{"removed": n}})
+	slog.Info("sceniter: vyčištění fronty převodů", "smazáno", n)
+	writeJSON(w, http.StatusOK, map[string]int{"removed": n})
 }
 
 // GET /sceniter/admin/optimization/originals  (admin)

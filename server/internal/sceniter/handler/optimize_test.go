@@ -35,6 +35,7 @@ func TestOptimizationQueueRequiresAdmin(t *testing.T) {
 		{http.MethodGet, "/admin/optimization/originals", nil},
 		{http.MethodPost, "/admin/optimization/jobs/" + job + "/force", nil},
 		{http.MethodPut, "/admin/optimization/settings", map[string]any{"enabled": true, "window_start": "00:00", "window_end": "06:00"}},
+		{http.MethodPost, "/admin/optimization/jobs/clear", nil},
 	}
 	viewer := e.login(t, "divak@example.com")
 	for _, rq := range requests {

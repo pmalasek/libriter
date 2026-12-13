@@ -43,7 +43,7 @@ const (
 const (
 	ReasonNoProbe       = "no_probe"       // soubor nebyl prozkoumán / ffprobe selhal
 	ReasonIncomplete    = "incomplete"     // chybí podrobné údaje (starší průzkum)
-	ReasonHDR           = "hdr"            // HDR bez prověřeného převodu
+	ReasonHDR           = "hdr"            // HDR → SDR (tone mapping), jinde vybledlé barvy
 	ReasonImageSubs     = "image_subs"     // obrázkové titulky (PGS, VobSub)
 	ReasonSurround71    = "surround_71"    // 7.1, Atmos, TrueHD
 	ReasonVideoCodec    = "video_codec"    // obraz není H.264 8 bitů
@@ -75,6 +75,9 @@ type VideoPlan struct {
 	Height int    `json:"height"`
 	// Deinterlace: zdroj je prokládaný.
 	Deinterlace bool `json:"deinterlace,omitempty"`
+	// ToneMap: přenosová funkce HDR zdroje (smpte2084, arib-std-b67);
+	// převod ho tone mappingem převede na SDR (BT.709).
+	ToneMap string `json:"tone_map,omitempty"`
 }
 
 // AudioPlan je jedna výstupní zvuková stopa.
@@ -211,8 +214,11 @@ func Analyze(mf model.MediaFile, p Profile, lang string) Plan {
 	}
 
 	review := []string{}
-	if slices.Contains(hdrTransfers, deref(mf.ColorTransfer)) {
-		review = append(review, ReasonHDR)
+	// HDR se převede na SDR (tone mapping): HDR10 i HLG hraje přímo jen
+	// HDR televize, prohlížeče a ostatní zařízení ukážou vybledlé barvy.
+	hdr := ""
+	if t := deref(mf.ColorTransfer); slices.Contains(hdrTransfers, t) {
+		hdr = t
 	}
 	for _, s := range subs {
 		c := deref(s.Codec)
@@ -255,6 +261,11 @@ func Analyze(mf model.MediaFile, p Profile, lang string) Plan {
 		encode = true
 		optional = false
 	}
+	if hdr != "" && (encode || p.Goal != GoalSpace) {
+		plan.Reasons = append(plan.Reasons, ReasonHDR)
+		encode = true
+		optional = false
+	}
 	plan.Video = VideoPlan{Op: OpCopy, Width: intOr(mf.Width, 0), Height: intOr(mf.Height, 0)}
 	if video != nil {
 		plan.Video.Source = video.Index
@@ -262,8 +273,11 @@ func Analyze(mf model.MediaFile, p Profile, lang string) Plan {
 	if encode {
 		w, h := fitBox(dispW, dispH, p.MaxWidth, p.MaxHeight)
 		plan.Video = VideoPlan{Op: OpEncode, Source: plan.Video.Source, Width: w, Height: h,
-			Deinterlace: slices.Contains(interlaced, deref(mf.FieldOrder))}
+			Deinterlace: slices.Contains(interlaced, deref(mf.FieldOrder)), ToneMap: hdr}
 		plan.Lossy = append(plan.Lossy, "video")
+		if hdr != "" {
+			plan.Lossy = append(plan.Lossy, "hdr")
+		}
 	}
 
 	// ---- kontejner ----
@@ -560,6 +574,10 @@ func Output(mf model.MediaFile, plan Plan) model.MediaFile {
 	out.ColorTransfer, out.Rotation = mf.ColorTransfer, mf.Rotation
 	if plan.Video.Op == OpEncode {
 		out.Rotation = nil
+	}
+	if plan.Video.ToneMap != "" {
+		sdr := "bt709"
+		out.ColorTransfer = &sdr
 	}
 	idx := 0
 	out.Streams = []model.Stream{{Index: idx, Kind: "video", Codec: &codec}}

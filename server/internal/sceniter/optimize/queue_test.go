@@ -364,3 +364,58 @@ func deref(s *string) string {
 	}
 	return *s
 }
+
+// Vyčištění fronty smaže dokončené úlohy kromě hotových s originálem
+// (ty jdou ještě obnovit); čekající a běžící zůstanou.
+func TestClearFinishedJobs(t *testing.T) {
+	ctx := context.Background()
+	conn, err := db.Open(ctx, config.DBConfig{Path: filepath.Join(t.TempDir(), "test.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := db.MigrateModule(ctx, conn, "sceniter", migrations.FS); err != nil {
+		t.Fatal(err)
+	}
+	store := storage.New(conn)
+	backup, empty := "Filmy/.originals/a.mkv", ""
+	cases := []struct {
+		state  string
+		backup *string
+		keep   bool
+	}{
+		{storage.JobQueued, nil, true},
+		{storage.JobPaused, nil, true},
+		{storage.JobDone, &backup, true},
+		{storage.JobDone, &empty, false}, // originál smazaný
+		{storage.JobRestored, nil, false},
+		{storage.JobError, nil, false},
+		{storage.JobCancelled, nil, false},
+	}
+	ids := make([]uuid.UUID, len(cases))
+	for i, c := range cases {
+		j := &storage.OptimizeJob{Kind: "movie", Title: "Film", SourcePath: "Filmy/" + c.state + ".mkv", SourceSize: 1,
+			Profile: []byte(`{}`), Plan: []byte(`{}`)}
+		if err := store.InsertOptimizeJob(ctx, j); err != nil {
+			t.Fatal(err)
+		}
+		ids[i] = j.ID
+		if _, err := store.UpdateOptimizeJob(ctx, j.ID, nil, c.state, storage.JobUpdate{BackupPath: c.backup}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	opt := service.NewOptimization(store).WithQueue(optimize.NewRunner(optimize.QueueConfig{}, store, nil, nil), nil)
+	n, err := opt.ClearFinished(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n != 4 {
+		t.Fatalf("smazáno %d, čekám 4", n)
+	}
+	for i, c := range cases {
+		_, err := store.GetOptimizeJob(ctx, ids[i])
+		if kept := err == nil; kept != c.keep {
+			t.Fatalf("%s (originál %v): zůstala %v", c.state, c.backup, kept)
+		}
+	}
+}
