@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"mediater/internal/core/product"
+	corestorage "mediater/internal/core/storage"
 	"mediater/internal/sceniter/handler"
 	"mediater/internal/sceniter/migrations"
 	"mediater/internal/sceniter/optimize"
@@ -83,15 +84,22 @@ func (p *Product) Init(d product.Deps) error {
 		// Fronta převodů vrátí přerušené výměny souborů dřív, než skener
 		// projde knihovnu – jinak by originál bral jako smazaný.
 		queue := optimize.NewRunner(cfg.Optimize, store, scn, hls)
+		// Zapnutí a časové okno fronty jsou v administraci (tabulka settings).
+		settings := corestorage.New(d.DB)
+		sched, err := service.LoadQueueSchedule(d.Ctx, settings)
+		if err != nil {
+			slog.Warn("nastavení fronty převodů – platí výchozí (vypnuto)", "err", err)
+		}
+		queue.SetSchedule(sched)
 		queue.Recover(d.Ctx)
 		queue.Start(d.Ctx)
-		deps.Optimize = service.NewOptimization(store).WithQueue(queue, scn)
+		deps.Optimize = service.NewOptimization(store).WithQueue(queue, scn).WithSettings(settings)
 		scn.Start(d.Ctx, time.Duration(cfg.RescanMinutes)*time.Minute)
 		deps.Scanner = scn
 		// Změna knihoven (nová složka, vypnutí, smazání) spustí průchod.
 		deps.Libs = service.NewLibraries(store, cfg.VideoRoot, d.Plugins, scn.RescanSoon)
 		slog.Info("sceniter", "video_root", cfg.VideoRoot, "zdroje_metadat", len(matcher.Providers()), "ffmpeg", hls.Available(),
-			"fronta_prevodu", cfg.Optimize.Enabled)
+			"fronta_prevodu", sched.Enabled)
 	} else {
 		slog.Info("sceniter vypnutý – VIDEO_ROOT není nastaven")
 	}

@@ -5,7 +5,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"mediater/internal/core/config"
 	"mediater/internal/sceniter/optimize"
@@ -51,19 +50,18 @@ func LoadConfig(c *config.Config) Config {
 		RescanMinutes:             c.EnvInt("SCENITER_RESCAN_MINUTES", 0),
 	}
 	cfg.Optimize = optimize.QueueConfig{
-		Enabled: envBool(c.EnvStr("OPTIMIZE_ENABLED", "false")),
 		Nice:    min(max(c.EnvInt("OPTIMIZE_NICE", 19), 0), 19),
 		Threads: max(c.EnvInt("OPTIMIZE_THREADS", 0), 0),
 	}
 	if v, err := strconv.ParseFloat(c.EnvStr("OPTIMIZE_MAX_LOAD", "0"), 64); err == nil && v > 0 {
 		cfg.Optimize.MaxLoad = v
 	}
-	start, end, err := optimize.ParseWindow(c.EnvStr("OPTIMIZE_WINDOW", "00:00-06:00"))
-	if err != nil {
-		slog.Warn("OPTIMIZE_WINDOW je neplatné, použije se 00:00-06:00", "err", err)
-		start, end = 0, 6*60
+	// Zapnutí fronty a časové okno se nastavují v administraci.
+	for _, key := range []string{"OPTIMIZE_ENABLED", "OPTIMIZE_WINDOW"} {
+		if c.EnvStr(key, "") != "" {
+			slog.Warn(key + " se ignoruje – zapnutí fronty převodů a časové okno se nastavují v Administrace → Optimalizace")
+		}
 	}
-	cfg.Optimize.WindowStart, cfg.Optimize.WindowEnd = start, end
 	// Obrázky vedle obálek knih – kdo nastaví jen COVER_ROOT, chce data pohromadě.
 	if cfg.ImageRoot == "" {
 		cfg.ImageRoot = filepath.Join(filepath.Dir(c.Storage.CoverRoot), "sceniter-images")
@@ -84,14 +82,6 @@ func LoadConfig(c *config.Config) Config {
 		cfg.TranscodeMaxHeight = 1080
 	}
 	return cfg
-}
-
-func envBool(v string) bool {
-	switch strings.ToLower(strings.TrimSpace(v)) {
-	case "1", "true", "yes", "on", "ano":
-		return true
-	}
-	return false
 }
 
 // Enabled řekne, jestli je videoknihovna nastavená.

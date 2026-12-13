@@ -887,7 +887,7 @@ export type OptimizeJobState =
   | 'error'
   | 'cancelled'
 
-export type OptimizeJobAction = 'pause' | 'resume' | 'cancel' | 'retry' | 'restore' | 'delete_original'
+export type OptimizeJobAction = 'pause' | 'resume' | 'cancel' | 'retry' | 'restore' | 'delete_original' | 'force'
 
 export interface OptimizeJob {
   id: string
@@ -899,6 +899,8 @@ export interface OptimizeJob {
   profile: OptimizeProfile
   plan: OptimizePlan
   state: OptimizeJobState
+  /** Spuštěno ručně: převede se i mimo okno a při vypnuté frontě. */
+  forced: boolean
   /** 0–1 */
   progress: number
   /** Násobek rychlosti přehrávání. */
@@ -924,6 +926,9 @@ export interface OptimizeJobs {
     enabled: boolean
     /** "00:00-06:00"; prázdné = kdykoli */
     window: string
+    /** "HH:MM" – pro formulář nastavení */
+    window_start: string
+    window_end: string
     hold: OptimizeHold
     current?: string
     suspended: boolean
@@ -931,6 +936,14 @@ export interface OptimizeJobs {
     waiting_play: string[]
   }
   counts: Partial<Record<OptimizeJobState, number>>
+}
+
+/** Rozvrh fronty z administrace (PUT /admin/optimization/settings). */
+export interface OptimizeQueueSettings {
+  enabled: boolean
+  /** "HH:MM", místní čas serveru; stejné = kdykoli */
+  window_start: string
+  window_end: string
 }
 
 export interface OptimizeEnqueueResult {

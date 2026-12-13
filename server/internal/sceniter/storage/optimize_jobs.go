@@ -55,21 +55,24 @@ type OptimizeJob struct {
 	Profile     json.RawMessage `json:"profile"`
 	Plan        json.RawMessage `json:"plan"`
 	State       string          `json:"state"`
-	Progress    float64         `json:"progress"`
-	Speed       *float64        `json:"speed,omitempty"`
-	ETA         *int            `json:"eta_seconds,omitempty"`
-	WorkDir     *string         `json:"-"`
-	TargetPath  *string         `json:"target_path,omitempty"`
-	BackupPath  *string         `json:"backup_path,omitempty"`
-	Moves       []FileMove      `json:"moves,omitempty"`
-	ResultSize  *int64          `json:"result_size,omitempty"`
-	BackupSize  *int64          `json:"backup_size,omitempty"`
-	Error       *string         `json:"error,omitempty"`
-	CreatedBy   *uuid.UUID      `json:"created_by,omitempty"`
-	CreatedAt   time.Time       `json:"created_at"`
-	StartedAt   *time.Time      `json:"started_at,omitempty"`
-	FinishedAt  *time.Time      `json:"finished_at,omitempty"`
-	UpdatedAt   time.Time       `json:"updated_at"`
+	// Forced: správce úlohu spustil ručně – převede se i mimo okno a při
+	// vypnuté frontě.
+	Forced     bool       `json:"forced"`
+	Progress   float64    `json:"progress"`
+	Speed      *float64   `json:"speed,omitempty"`
+	ETA        *int       `json:"eta_seconds,omitempty"`
+	WorkDir    *string    `json:"-"`
+	TargetPath *string    `json:"target_path,omitempty"`
+	BackupPath *string    `json:"backup_path,omitempty"`
+	Moves      []FileMove `json:"moves,omitempty"`
+	ResultSize *int64     `json:"result_size,omitempty"`
+	BackupSize *int64     `json:"backup_size,omitempty"`
+	Error      *string    `json:"error,omitempty"`
+	CreatedBy  *uuid.UUID `json:"created_by,omitempty"`
+	CreatedAt  time.Time  `json:"created_at"`
+	StartedAt  *time.Time `json:"started_at,omitempty"`
+	FinishedAt *time.Time `json:"finished_at,omitempty"`
+	UpdatedAt  time.Time  `json:"updated_at"`
 }
 
 // Version je otisk verze zdroje: velikost a čas změny (jako service.MediaVersion).
@@ -83,7 +86,7 @@ func (j OptimizeJob) Version() string {
 
 const jobCols = `id, media_file_id, kind, title, source_path, source_size, source_mtime, profile_json, plan_json,
 	state, progress, speed, eta_seconds, work_dir, target_path, backup_path, moves_json, result_size, backup_size,
-	error, created_by, created_at, started_at, finished_at, updated_at`
+	error, created_by, created_at, started_at, finished_at, updated_at, forced`
 
 func scanJob(sc interface{ Scan(...any) error }) (*OptimizeJob, error) {
 	var (
@@ -93,7 +96,7 @@ func scanJob(sc interface{ Scan(...any) error }) (*OptimizeJob, error) {
 	)
 	err := sc.Scan(&j.ID, &mediaID, &j.Kind, &j.Title, &j.SourcePath, &j.SourceSize, &j.SourceMtime, &profile, &plan,
 		&j.State, &j.Progress, &j.Speed, &j.ETA, &j.WorkDir, &j.TargetPath, &j.BackupPath, &moves, &j.ResultSize,
-		&j.BackupSize, &j.Error, &createdBy, &j.CreatedAt, &j.StartedAt, &j.FinishedAt, &j.UpdatedAt)
+		&j.BackupSize, &j.Error, &createdBy, &j.CreatedAt, &j.StartedAt, &j.FinishedAt, &j.UpdatedAt, &j.Forced)
 	if err != nil {
 		return nil, err
 	}
@@ -159,6 +162,7 @@ func (s *Store) ListOptimizeJobs(ctx context.Context, states []string, limit int
 		WHERE ?1 = '[]' OR ?1 = 'null' OR state IN (SELECT value FROM json_each(?1))
 		ORDER BY CASE state WHEN 'swapping' THEN 0 WHEN 'restoring' THEN 0 WHEN 'running' THEN 1 WHEN 'verifying' THEN 1
 		  WHEN 'ready' THEN 2 WHEN 'queued' THEN 3 WHEN 'paused' THEN 4 ELSE 5 END,
+		  CASE WHEN state = 'queued' THEN forced END DESC,
 		  CASE WHEN state IN ('queued', 'paused') THEN created_at END ASC,
 		  COALESCE(finished_at, updated_at) DESC
 		LIMIT ?2`, string(statesJSON), limit)
@@ -177,10 +181,12 @@ func (s *Store) ListOptimizeJobs(ctx context.Context, states []string, limit int
 	return out, rows.Err()
 }
 
-// NextOptimizeJob vrátí nejstarší úlohu ve frontě; ErrNotFound, když není.
-func (s *Store) NextOptimizeJob(ctx context.Context, state string) (*OptimizeJob, error) {
+// NextOptimizeJob vrátí další úlohu ve stavu state: vynucené první, jinak
+// nejstarší. forcedOnly = jen vynucené. ErrNotFound, když žádná není.
+func (s *Store) NextOptimizeJob(ctx context.Context, state string, forcedOnly bool) (*OptimizeJob, error) {
 	j, err := scanJob(s.db.QueryRowContext(ctx, `
-		SELECT `+jobCols+` FROM sc_optimize_jobs WHERE state = ?1 ORDER BY created_at, id LIMIT 1`, state))
+		SELECT `+jobCols+` FROM sc_optimize_jobs WHERE state = ?1 AND (forced = 1 OR NOT ?2)
+		ORDER BY forced DESC, created_at, id LIMIT 1`, state, forcedOnly))
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrNotFound
 	}
@@ -219,6 +225,8 @@ type JobUpdate struct {
 	Finished bool // finished_at = teď
 	// Reset vynuluje postup (opakování, návrat do fronty).
 	Reset bool
+	// Forced nastaví nebo smaže příznak ručního spuštění.
+	Forced *bool
 }
 
 // UpdateOptimizeJob změní stav úlohy na to (prázdné = ponechat) a údaje u,
@@ -279,6 +287,9 @@ func updateJob(ctx context.Context, q querier, id uuid.UUID, from []string, to s
 	}
 	if u.Error != nil {
 		add("error", nullStr(*u.Error))
+	}
+	if u.Forced != nil {
+		add("forced", *u.Forced)
 	}
 	if u.Started {
 		set = append(set, "started_at = CURRENT_TIMESTAMP")

@@ -34,6 +34,7 @@ import {
   type OptimizeJobAction,
   type OptimizeJobs,
   type OptimizeOriginals,
+  type OptimizeQueueSettings,
   type OptimizeProfiles,
   type PlaybackMode,
   type PlaybackStats,
@@ -492,7 +493,17 @@ export function useEnqueueOptimization() {
   })
 }
 
-/** Akce nad úlohou (pozastavit, zrušit, opakovat, obnovit originál, smazat originál). */
+/** Zapnutí fronty převodů a časové okno; platí hned. */
+export function useSaveOptimizationSettings() {
+  const qc = useQueryClient()
+  return useMutation({
+    mutationFn: (body: OptimizeQueueSettings) =>
+      apiFetch<OptimizeQueueSettings>(`${BASE}/admin/optimization/settings`, { method: 'PUT', json: body }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: queryKeys.adminOptimizationJobs }),
+  })
+}
+
+/** Akce nad úlohou (pozastavit, zrušit, opakovat, spustit hned, obnovit originál, smazat originál). */
 export function useOptimizationJobAction() {
   const qc = useQueryClient()
   return useMutation({

@@ -199,6 +199,7 @@ func (h *Handler) Routes(r chi.Router) {
 					r.Post("/admin/optimization/jobs", h.EnqueueOptimization)
 					r.Post("/admin/optimization/jobs/{id}/{action}", h.OptimizationJobAction)
 					r.Get("/admin/optimization/originals", h.OptimizationOriginals)
+					r.Put("/admin/optimization/settings", h.SaveOptimizationSettings)
 					r.Get("/admin/transcode", h.TranscodeSessions)
 					r.Delete("/admin/transcode/{session}", h.StopTranscode)
 				})

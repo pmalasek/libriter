@@ -1,4 +1,4 @@
-import { ArchiveRestoreIcon, ListChecksIcon, PauseIcon, PlayIcon, RotateCcwIcon, Trash2Icon, XIcon } from 'lucide-react'
+import { ArchiveRestoreIcon, ListChecksIcon, PauseIcon, PlayIcon, RotateCcwIcon, Trash2Icon, XIcon, ZapIcon } from 'lucide-react'
 import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { toast } from 'sonner'
@@ -8,6 +8,7 @@ import {
   formatDuration,
   type OptimizeJob,
   type OptimizeJobAction,
+  type OptimizeJobs,
   type OptimizeJobState,
   type OptimizeOriginal,
 } from 'sceniter-shared'
@@ -25,9 +26,12 @@ import {
   AlertDialogTitle,
 } from 'core-web/src/components/ui/alert-dialog'
 import { Button } from 'core-web/src/components/ui/button'
+import { Input } from 'core-web/src/components/ui/input'
+import { Label } from 'core-web/src/components/ui/label'
+import { Switch } from 'core-web/src/components/ui/switch'
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from 'core-web/src/components/ui/table'
 import { cn } from 'core-web/src/lib/utils'
-import { useOptimizationJobAction, useOptimizationJobs, useOptimizationOriginals } from '@/api/hooks'
+import { useOptimizationJobAction, useOptimizationJobs, useOptimizationOriginals, useSaveOptimizationSettings } from '@/api/hooks'
 
 const stateTone: Record<OptimizeJobState, string> = {
   queued: 'bg-muted text-muted-foreground',
@@ -54,13 +58,20 @@ export function JobStateBadge({ state, progress }: { state: OptimizeJobState; pr
   )
 }
 
-/** Akce, které jde v daném stavu úlohy provést. */
-function actionsFor(job: OptimizeJob): OptimizeJobAction[] {
+/**
+ * Akce, které jde v daném stavu úlohy provést. „Spustit hned“ má smysl,
+ * když úloha čeká: ve frontě, pozastavená oknem či vypnutím, nebo hotová
+ * k výměně při vypnuté frontě.
+ */
+function actionsFor(job: OptimizeJob, status: OptimizeJobs['status']): OptimizeJobAction[] {
+  const waiting = !job.forced && (status.hold === 'window' || status.hold === 'disabled' || !status.enabled)
   switch (job.state) {
     case 'queued':
+      return job.forced ? ['pause', 'cancel'] : ['force', 'pause', 'cancel']
     case 'running':
+      return waiting && status.current === job.id && status.suspended ? ['force', 'pause', 'cancel'] : ['pause', 'cancel']
     case 'ready':
-      return ['pause', 'cancel']
+      return !job.forced && !status.enabled ? ['force', 'pause', 'cancel'] : ['pause', 'cancel']
     case 'paused':
       return ['resume', 'cancel']
     case 'error':
@@ -81,6 +92,7 @@ const actionIcon: Record<OptimizeJobAction, typeof PlayIcon> = {
   retry: RotateCcwIcon,
   restore: ArchiveRestoreIcon,
   delete_original: Trash2Icon,
+  force: ZapIcon,
 }
 
 function useJobAction() {
@@ -122,6 +134,7 @@ export function OptimizationQueue() {
         <p className="font-medium">
           {status.enabled ? t('video.admin.optimization.queue.enabled') : t('video.admin.optimization.queue.disabled')}
         </p>
+        <QueueSettingsForm key={`${status.enabled}:${status.window_start}:${status.window_end}`} status={status} />
         <p className="text-muted-foreground">
           {status.window
             ? t('video.admin.optimization.queue.window', { window: status.window })
@@ -162,6 +175,12 @@ export function OptimizationQueue() {
                   </TableCell>
                   <TableCell className="text-sm">
                     <JobStateBadge state={job.state} />
+                    {job.forced ? (
+                      <span className="ml-1 inline-flex items-center gap-1 rounded-md bg-violet-500/15 px-2 py-0.5 text-xs font-medium text-violet-700 dark:text-violet-300">
+                        <ZapIcon className="size-3" />
+                        {t('video.admin.optimization.queue.forced')}
+                      </span>
+                    ) : null}
                     {job.state === 'running' ? <JobProgress job={job} suspended={status.current === job.id && status.suspended} /> : null}
                     {job.state === 'ready' && waiting.has(job.id) ? (
                       <p className="mt-1 text-xs text-muted-foreground">{t('video.admin.optimization.queue.waitingPlay')}</p>
@@ -178,7 +197,7 @@ export function OptimizationQueue() {
                   </TableCell>
                   <TableCell className="text-right">
                     <div className="flex flex-wrap justify-end gap-1">
-                      {actionsFor(job).map((a) => {
+                      {actionsFor(job, status).map((a) => {
                         const Icon = actionIcon[a]
                         return (
                           <Button
@@ -208,6 +227,52 @@ export function OptimizationQueue() {
         onConfirm={(c) => action.run(c.job.id, c.action)}
       />
     </div>
+  )
+}
+
+/** Zapnutí fronty a denní časové okno; platí hned, bez restartu. */
+function QueueSettingsForm({ status }: { status: OptimizeJobs['status'] }) {
+  const { t } = useTranslation()
+  const save = useSaveOptimizationSettings()
+  const [enabled, setEnabled] = useState(status.enabled)
+  const [start, setStart] = useState(status.window_start)
+  const [end, setEnd] = useState(status.window_end)
+  const dirty = enabled !== status.enabled || start !== status.window_start || end !== status.window_end
+  return (
+    <form
+      className="my-3 flex flex-wrap items-end gap-x-4 gap-y-2"
+      onSubmit={(e) => {
+        e.preventDefault()
+        save.mutate(
+          { enabled, window_start: start, window_end: end },
+          {
+            onSuccess: () => toast.success(t('video.admin.optimization.queue.settingsSaved')),
+            onError: (err) => toast.error(err.message),
+          },
+        )
+      }}
+    >
+      <div className="flex items-center gap-2 self-center">
+        <Switch id="opt-queue-enabled" checked={enabled} onCheckedChange={setEnabled} />
+        <Label htmlFor="opt-queue-enabled">{t('video.admin.optimization.queue.enabledLabel')}</Label>
+      </div>
+      <div className="grid gap-1">
+        <Label htmlFor="opt-window-start" className="text-xs text-muted-foreground">
+          {t('video.admin.optimization.queue.windowFrom')}
+        </Label>
+        <Input id="opt-window-start" type="time" className="w-32" value={start} required onChange={(e) => setStart(e.target.value)} />
+      </div>
+      <div className="grid gap-1">
+        <Label htmlFor="opt-window-end" className="text-xs text-muted-foreground">
+          {t('video.admin.optimization.queue.windowTo')}
+        </Label>
+        <Input id="opt-window-end" type="time" className="w-32" value={end} required onChange={(e) => setEnd(e.target.value)} />
+      </div>
+      <Button type="submit" size="sm" disabled={!dirty || save.isPending}>
+        {save.isPending ? t('common.saving') : t('common.save')}
+      </Button>
+      <p className="basis-full text-xs text-muted-foreground">{t('video.admin.optimization.queue.windowHint')}</p>
+    </form>
   )
 }
 

@@ -90,7 +90,8 @@ func TestQueueConvertsAndSwapsFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	scn := scanner.New(root, store)
-	queue := optimize.NewRunner(optimize.QueueConfig{Enabled: true}, store, scn, nil)
+	queue := optimize.NewRunner(optimize.QueueConfig{}, store, scn, nil)
+	queue.SetSchedule(optimize.Schedule{Enabled: true}) // kdykoli
 	queue.Recover(ctx)
 	scn.Start(ctx, 0)
 
@@ -247,6 +248,102 @@ func TestRecoverRollsBackInterruptedSwap(t *testing.T) {
 	}
 	if j, _ := store.GetOptimizeJob(ctx, job.ID); j.State != storage.JobReady || len(j.Moves) != 0 {
 		t.Fatalf("úloha po obnově: %s %v", j.State, j.Moves)
+	}
+}
+
+// Vynucená úloha se převede i mimo časové okno a při vypnuté frontě;
+// ostatní čekají. Změna rozvrhu platí bez restartu.
+func TestForcedJobIgnoresWindowAndDisabledQueue(t *testing.T) {
+	ffmpeg := ffmpegOrSkip(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	root := t.TempDir()
+	for _, name := range []string{"A", "B", "C"} {
+		dir := filepath.Join(root, "Filmy", name+" (2020)")
+		os.MkdirAll(dir, 0o755)
+		// H.264 + AAC v MKV: stačí přebalit, převod je rychlý.
+		run(t, ffmpeg, "-hide_banner", "-loglevel", "error", "-y",
+			"-f", "lavfi", "-i", "testsrc2=size=640x360:rate=25", "-f", "lavfi", "-i", "sine=f=440:sample_rate=48000",
+			"-t", "2", "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", "-c:a", "aac", "-ac", "2",
+			filepath.Join(dir, name+".mkv"))
+	}
+	conn, err := db.Open(ctx, config.DBConfig{Path: filepath.Join(t.TempDir(), "test.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if err := db.MigrateModule(ctx, conn, "sceniter", migrations.FS); err != nil {
+		t.Fatal(err)
+	}
+	store := storage.New(conn)
+	if _, err := store.CreateLibrary(ctx, storage.LibraryInput{Dir: "Filmy", Name: "Filmy", Kind: model.KindMovie,
+		Language: "cs", Enabled: true}); err != nil {
+		t.Fatal(err)
+	}
+	scn := scanner.New(root, store)
+	queue := optimize.NewRunner(optimize.QueueConfig{}, store, scn, nil)
+	// Okno za dvě hodiny – teď se nepřevádí.
+	now := time.Now()
+	m := now.Hour()*60 + now.Minute()
+	queue.SetSchedule(optimize.Schedule{Enabled: true, WindowStart: (m + 120) % 1440, WindowEnd: (m + 180) % 1440})
+	scn.Start(ctx, 0)
+	waitFor(t, 15*time.Second, "založení souborů", func() bool {
+		paths, _ := store.ListMediaPaths(ctx)
+		return len(paths) == 3
+	})
+	opt := service.NewOptimization(store).WithQueue(queue, scn)
+	if res, err := opt.Enqueue(ctx, service.OptimizeQuery{}, service.EnqueueRequest{All: true}, uuid.New()); err != nil || res.Queued != 3 {
+		t.Fatalf("zařazení: %+v %v", res, err)
+	}
+	queue.Start(ctx)
+	jobFor := func(name string) storage.OptimizeJob {
+		jobs, _ := store.ListOptimizeJobs(ctx, nil, 10)
+		for _, j := range jobs {
+			if strings.Contains(j.SourcePath, "/"+name+".mkv") {
+				return j
+			}
+		}
+		t.Fatalf("úloha %s chybí", name)
+		return storage.OptimizeJob{}
+	}
+	waitDone := func(name string) {
+		waitFor(t, 60*time.Second, "převod "+name, func() bool {
+			j := jobFor(name)
+			if j.State == storage.JobError {
+				t.Fatalf("úloha %s skončila chybou: %s", name, *j.Error)
+			}
+			return j.State == storage.JobDone
+		})
+	}
+
+	time.Sleep(500 * time.Millisecond)
+	if st := queue.Status(); st.Hold != optimize.HoldWindow {
+		t.Fatalf("mimo okno má fronta stát: %+v", st)
+	}
+	if err := opt.JobAction(ctx, jobFor("A").ID, "force"); err != nil {
+		t.Fatal(err)
+	}
+	waitDone("A")
+	if j := jobFor("B"); j.State != storage.JobQueued {
+		t.Fatalf("nevynucená úloha mimo okno: %s", j.State)
+	}
+
+	// Vypnutá fronta: vynucená se převede i vymění, ostatní ne.
+	queue.SetSchedule(optimize.Schedule{Enabled: false})
+	if err := opt.JobAction(ctx, jobFor("B").ID, "force"); err != nil {
+		t.Fatal(err)
+	}
+	waitDone("B")
+	if j := jobFor("C"); j.State != storage.JobQueued {
+		t.Fatalf("nevynucená úloha při vypnuté frontě: %s", j.State)
+	}
+
+	// Zapnutí bez okna platí hned.
+	queue.SetSchedule(optimize.Schedule{Enabled: true})
+	waitDone("C")
+	if jobFor("C").Forced {
+		t.Error("nevynucená úloha má příznak forced")
 	}
 }
 

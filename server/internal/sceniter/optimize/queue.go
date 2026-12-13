@@ -26,13 +26,8 @@ import (
 	"mediater/internal/sceniter/stream"
 )
 
-// QueueConfig je nastavení fronty převodů (OPTIMIZE_*).
+// QueueConfig je technické nastavení fronty převodů (OPTIMIZE_* v env).
 type QueueConfig struct {
-	// Enabled: fronta převádí a vyměňuje soubory. Vypnutá jen přijímá úlohy.
-	Enabled bool
-	// WindowStart a WindowEnd (minuty od půlnoci, místní čas) ohraničují
-	// noční okno převodů; stejné hodnoty = kdykoli.
-	WindowStart, WindowEnd int
 	// Nice je priorita procesu ffmpeg (0–19).
 	Nice int
 	// Threads omezuje vlákna ffmpeg (0 = podle ffmpeg).
@@ -41,6 +36,22 @@ type QueueConfig struct {
 	// přesáhne tuto hodnotu.
 	MaxLoad float64
 }
+
+// Schedule je rozvrh fronty z administrace (nastavení sceniter.optimize_queue).
+type Schedule struct {
+	// Enabled: fronta převádí a vyměňuje soubory. Vypnutá jen přijímá úlohy
+	// (vynucené úlohy převede i tak).
+	Enabled bool
+	// WindowStart a WindowEnd (minuty od půlnoci, místní čas) ohraničují
+	// okno převodů; stejné hodnoty = kdykoli.
+	WindowStart, WindowEnd int
+}
+
+// DefaultSchedule: vypnutá fronta, okno 00:00–06:00.
+func DefaultSchedule() Schedule { return Schedule{WindowStart: 0, WindowEnd: 6 * 60} }
+
+// FormatClock zapíše minuty od půlnoci jako HH:MM.
+func FormatClock(m int) string { return fmt.Sprintf("%02d:%02d", m/60, m%60) }
 
 // ParseWindow přečte okno "HH:MM-HH:MM"; prázdné = kdykoli.
 func ParseWindow(s string) (start, end int, err error) {
@@ -102,7 +113,7 @@ type Streams interface {
 
 // Důvody, proč fronta stojí (Status.Hold).
 const (
-	HoldDisabled = "disabled"  // OPTIMIZE_ENABLED=false
+	HoldDisabled = "disabled"  // fronta vypnutá v administraci
 	HoldWindow   = "window"    // mimo noční okno
 	HoldLive     = "live"      // běží živý převod obrazu
 	HoldLoad     = "load"      // vysoká zátěž
@@ -114,6 +125,8 @@ const (
 type Status struct {
 	Enabled     bool       `json:"enabled"`
 	Window      string     `json:"window"`
+	WindowStart string     `json:"window_start"`
+	WindowEnd   string     `json:"window_end"`
 	Hold        string     `json:"hold"`
 	Current     *uuid.UUID `json:"current,omitempty"`
 	Suspended   bool       `json:"suspended"`
@@ -138,6 +151,7 @@ type Runner struct {
 	wake chan struct{}
 
 	mu      sync.Mutex
+	sched   Schedule
 	cur     *active
 	hold    string
 	waiting []string
@@ -148,6 +162,8 @@ type active struct {
 	proc      *os.Process
 	cancel    context.CancelFunc
 	suspended bool
+	// forced: úlohu správce spustil ručně (mimo okno i při vypnuté frontě).
+	forced bool
 	// stopped: převod ukončil správce (pozastavení nebo zrušení) – stav
 	// úlohy už nastavil, výsledek se zahodí.
 	stopped bool
@@ -159,11 +175,26 @@ func NewRunner(cfg QueueConfig, store *storage.Store, files Files, streams Strea
 	ffprobe, _ := exec.LookPath("ffprobe")
 	return &Runner{cfg: cfg, store: store, files: files, streams: streams, ffmpeg: ffmpeg, ffprobe: ffprobe,
 		log: slog.Default().With("component", "sceniter-optimize"), now: time.Now, playingFor: 2 * time.Minute,
-		wake: make(chan struct{}, 1)}
+		wake: make(chan struct{}, 1), sched: DefaultSchedule()}
 }
 
-// Config vrátí nastavení fronty.
+// Config vrátí technické nastavení fronty.
 func (r *Runner) Config() QueueConfig { return r.cfg }
+
+// Schedule vrátí platný rozvrh.
+func (r *Runner) Schedule() Schedule {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.sched
+}
+
+// SetSchedule změní rozvrh za běhu (zapnutí, okno) a frontu probudí.
+func (r *Runner) SetSchedule(s Schedule) {
+	r.mu.Lock()
+	r.sched = s
+	r.mu.Unlock()
+	r.Kick()
+}
 
 // Kick probudí frontu (nová úloha, změna stavu).
 func (r *Runner) Kick() {
@@ -253,7 +284,8 @@ func (r *Runner) Start(ctx context.Context) {
 func (r *Runner) Status() Status {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	st := Status{Enabled: r.cfg.Enabled, Window: formatWindow(r.cfg.WindowStart, r.cfg.WindowEnd), Hold: r.hold,
+	st := Status{Enabled: r.sched.Enabled, Window: formatWindow(r.sched.WindowStart, r.sched.WindowEnd),
+		WindowStart: FormatClock(r.sched.WindowStart), WindowEnd: FormatClock(r.sched.WindowEnd), Hold: r.hold,
 		WaitingPlay: append([]string{}, r.waiting...)}
 	if r.cur != nil {
 		id := r.cur.job
@@ -266,17 +298,18 @@ func formatWindow(start, end int) string {
 	if start == end {
 		return ""
 	}
-	return fmt.Sprintf("%02d:%02d-%02d:%02d", start/60, start%60, end/60, end%60)
+	return FormatClock(start) + "-" + FormatClock(end)
 }
 
-// holdReason řekne, proč teď převádět nelze (HoldNone = lze).
-func (r *Runner) holdReason() string {
+// holdReason řekne, proč teď převádět nelze (HoldNone = lze). Vynucená
+// úloha nehledí na vypnutí fronty ani na okno; živý převod a zátěž platí.
+func (r *Runner) holdReason(sched Schedule, forced bool) string {
 	switch {
-	case !r.cfg.Enabled:
-		return HoldDisabled
 	case r.ffmpeg == "" || r.ffprobe == "":
 		return HoldNoFFmpeg
-	case !inWindow(r.now(), r.cfg.WindowStart, r.cfg.WindowEnd):
+	case !forced && !sched.Enabled:
+		return HoldDisabled
+	case !forced && !inWindow(r.now(), sched.WindowStart, sched.WindowEnd):
 		return HoldWindow
 	case r.streams != nil && r.streams.LiveTranscodes() > 0:
 		return HoldLive
@@ -290,18 +323,39 @@ func (r *Runner) tick(ctx context.Context) {
 	if r.files == nil {
 		return
 	}
-	hold := r.holdReason()
+	sched := r.Schedule()
+	hold := r.holdReason(sched, false)
+	forcedHold := r.holdReason(sched, true)
+
+	r.mu.Lock()
+	cur := r.cur
+	curForced := cur != nil && cur.forced
+	r.mu.Unlock()
+	// Čeká vynucená úloha: rozběhnutý převod se nejdřív dokončí (fronta má
+	// jedno místo), proto ho pozastavení oknem či vypnutím nedrží.
+	if cur != nil && !curForced && hold != HoldNone && forcedHold == HoldNone {
+		if _, err := r.store.NextOptimizeJob(ctx, storage.JobQueued, true); err == nil {
+			curForced = true
+		}
+	}
+	curHold := hold
+	if curForced {
+		curHold = forcedHold
+	}
+
 	r.mu.Lock()
 	r.hold = hold
-	cur := r.cur
+	if cur != nil {
+		r.hold = curHold
+	}
 	if cur != nil && cur.proc != nil && !cur.stopped {
 		switch {
-		case hold != HoldNone && !cur.suspended:
+		case curHold != HoldNone && !cur.suspended:
 			if err := suspend(cur.proc); err == nil {
 				cur.suspended = true
-				r.log.Info("převod pozastaven", "job", cur.job, "důvod", hold)
+				r.log.Info("převod pozastaven", "job", cur.job, "důvod", curHold)
 			}
-		case hold == HoldNone && cur.suspended:
+		case curHold == HoldNone && cur.suspended:
 			if err := resume(cur.proc); err == nil {
 				cur.suspended = false
 				r.log.Info("převod pokračuje", "job", cur.job)
@@ -310,15 +364,12 @@ func (r *Runner) tick(ctx context.Context) {
 	}
 	r.mu.Unlock()
 
-	if !r.cfg.Enabled {
-		return
-	}
-	r.swapReady(ctx)
+	r.swapReady(ctx, !sched.Enabled)
 
-	if cur != nil || hold != HoldNone {
+	if cur != nil || forcedHold != HoldNone {
 		return
 	}
-	job, err := r.store.NextOptimizeJob(ctx, storage.JobQueued)
+	job, err := r.store.NextOptimizeJob(ctx, storage.JobQueued, hold != HoldNone)
 	if errors.Is(err, storage.ErrNotFound) {
 		return
 	}
@@ -332,7 +383,7 @@ func (r *Runner) tick(ctx context.Context) {
 		return
 	}
 	jctx, cancel := context.WithCancel(ctx)
-	a := &active{job: job.ID, cancel: cancel}
+	a := &active{job: job.ID, cancel: cancel, forced: job.Forced}
 	r.mu.Lock()
 	r.cur = a
 	r.mu.Unlock()
@@ -359,7 +410,8 @@ func (r *Runner) playing(ctx context.Context, mediaID uuid.UUID) bool {
 }
 
 // swapReady vymění připravené výsledky za originály, které se nepřehrávají.
-func (r *Runner) swapReady(ctx context.Context) {
+// forcedOnly (vypnutá fronta): jen vynucené úlohy.
+func (r *Runner) swapReady(ctx context.Context, forcedOnly bool) {
 	jobs, err := r.store.ListOptimizeJobs(ctx, []string{storage.JobReady}, 0)
 	if err != nil {
 		r.log.Error("výměna souborů", "err", err)
@@ -367,6 +419,9 @@ func (r *Runner) swapReady(ctx context.Context) {
 	}
 	var waiting []string
 	for _, j := range jobs {
+		if forcedOnly && !j.Forced {
+			continue
+		}
 		if j.MediaID == nil {
 			r.fail(ctx, j.ID, storage.JobReady, errors.New("soubor už v knihovně není"))
 			continue
@@ -714,12 +769,36 @@ func (r *Runner) swap(ctx context.Context, j storage.OptimizeJob) error {
 // ErrState: úloha není ve stavu, ve kterém jde akce provést.
 var ErrState = errors.New("úloha není ve stavu, ve kterém jde akce provést")
 
+var notForced = false
+
+// Force spustí úlohu hned: převede se i mimo okno a při vypnuté frontě
+// (živý převod při přehrávání a zátěž ji dál pozastaví). Úloha ve frontě
+// jde na řadu jako první, běžící pokračuje, hotová se vymění.
+func (r *Runner) Force(ctx context.Context, id uuid.UUID) error {
+	forced := true
+	ok, err := r.store.UpdateOptimizeJob(ctx, id, []string{storage.JobQueued, storage.JobRunning, storage.JobVerifying,
+		storage.JobReady}, "", storage.JobUpdate{Forced: &forced})
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return ErrState
+	}
+	r.mu.Lock()
+	if r.cur != nil && r.cur.job == id {
+		r.cur.forced = true
+	}
+	r.mu.Unlock()
+	r.Kick()
+	return nil
+}
+
 // Pause pozastaví úlohu. Běžící převod se ukončí (fronta pokračuje dalším
 // souborem) a po obnovení začne znovu; hotový výsledek čekající na výměnu
 // zůstává.
 func (r *Runner) Pause(ctx context.Context, id uuid.UUID) error {
 	ok, err := r.store.UpdateOptimizeJob(ctx, id, []string{storage.JobQueued, storage.JobRunning, storage.JobReady},
-		storage.JobPaused, storage.JobUpdate{})
+		storage.JobPaused, storage.JobUpdate{Forced: &notForced})
 	if err != nil {
 		return err
 	}
@@ -777,7 +856,8 @@ func (r *Runner) Cancel(ctx context.Context, id uuid.UUID) error {
 		return err
 	}
 	ok, err := r.store.UpdateOptimizeJob(ctx, id, []string{storage.JobQueued, storage.JobRunning, storage.JobVerifying,
-		storage.JobReady, storage.JobPaused, storage.JobError}, storage.JobCancelled, storage.JobUpdate{Finished: true})
+		storage.JobReady, storage.JobPaused, storage.JobError}, storage.JobCancelled,
+		storage.JobUpdate{Finished: true, Forced: &notForced})
 	if err != nil {
 		return err
 	}
@@ -794,7 +874,7 @@ func (r *Runner) Cancel(ctx context.Context, id uuid.UUID) error {
 // Retry zařadí neúspěšnou nebo zrušenou úlohu znovu (zdroj se ověří znovu).
 func (r *Runner) Retry(ctx context.Context, id uuid.UUID) error {
 	ok, err := r.store.UpdateOptimizeJob(ctx, id, []string{storage.JobError, storage.JobCancelled}, storage.JobQueued,
-		storage.JobUpdate{Reset: true})
+		storage.JobUpdate{Reset: true, Forced: &notForced})
 	if errors.Is(err, storage.ErrConflict) {
 		return fmt.Errorf("%w: soubor už má jinou rozpracovanou úlohu", ErrState)
 	}

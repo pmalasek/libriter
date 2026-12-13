@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 
+	corestorage "mediater/internal/core/storage"
 	"mediater/internal/sceniter/optimize"
 	"mediater/internal/sceniter/storage"
 )
@@ -26,6 +27,80 @@ var ErrJobState = optimize.ErrState
 func (o *Optimization) WithQueue(q *optimize.Runner, files optimize.Files) *Optimization {
 	o.queue, o.files = q, files
 	return o
+}
+
+// WithSettings připojí úložiště nastavení (rozvrh fronty z administrace).
+func (o *Optimization) WithSettings(st SettingsStore) *Optimization {
+	o.settings = st
+	return o
+}
+
+// SettingOptimizeQueue je klíč rozvrhu fronty ve společné tabulce settings.
+const SettingOptimizeQueue = "sceniter.optimize_queue"
+
+// SettingsStore čte a zapisuje nastavení (corestorage.Store).
+type SettingsStore interface {
+	GetSetting(ctx context.Context, key string) (json.RawMessage, error)
+	SetSetting(ctx context.Context, key string, value json.RawMessage) error
+}
+
+// QueueSettings je rozvrh fronty, jak ho nastavuje administrace.
+type QueueSettings struct {
+	Enabled bool `json:"enabled"`
+	// WindowStart a WindowEnd jsou "HH:MM" (místní čas); stejné = kdykoli.
+	WindowStart string `json:"window_start"`
+	WindowEnd   string `json:"window_end"`
+}
+
+// Schedule ověří nastavení a převede ho na rozvrh fronty.
+func (s QueueSettings) Schedule() (optimize.Schedule, error) {
+	if strings.TrimSpace(s.WindowStart) == "" || strings.TrimSpace(s.WindowEnd) == "" {
+		return optimize.Schedule{}, fmt.Errorf("%w: zadejte začátek i konec okna", ErrInvalid)
+	}
+	start, end, err := optimize.ParseWindow(s.WindowStart + "-" + s.WindowEnd)
+	if err != nil {
+		return optimize.Schedule{}, fmt.Errorf("%w: %v", ErrInvalid, err)
+	}
+	return optimize.Schedule{Enabled: s.Enabled, WindowStart: start % (24 * 60), WindowEnd: end % (24 * 60)}, nil
+}
+
+// LoadQueueSchedule načte uložený rozvrh; bez záznamu výchozí (vypnuto,
+// 00:00–06:00).
+func LoadQueueSchedule(ctx context.Context, st SettingsStore) (optimize.Schedule, error) {
+	raw, err := st.GetSetting(ctx, SettingOptimizeQueue)
+	if errors.Is(err, corestorage.ErrNotFound) {
+		return optimize.DefaultSchedule(), nil
+	}
+	if err != nil {
+		return optimize.DefaultSchedule(), err
+	}
+	var in QueueSettings
+	if err := json.Unmarshal(raw, &in); err != nil {
+		return optimize.DefaultSchedule(), fmt.Errorf("nastavení fronty převodů: %w", err)
+	}
+	return in.Schedule()
+}
+
+// SaveQueueSettings ověří a uloží rozvrh fronty a hned ho použije.
+func (o *Optimization) SaveQueueSettings(ctx context.Context, in QueueSettings) (QueueSettings, error) {
+	if o.queue == nil || o.settings == nil {
+		return QueueSettings{}, ErrQueueUnavailable
+	}
+	sched, err := in.Schedule()
+	if err != nil {
+		return QueueSettings{}, err
+	}
+	out := QueueSettings{Enabled: sched.Enabled, WindowStart: optimize.FormatClock(sched.WindowStart),
+		WindowEnd: optimize.FormatClock(sched.WindowEnd)}
+	raw, err := json.Marshal(out)
+	if err != nil {
+		return QueueSettings{}, err
+	}
+	if err := o.settings.SetSetting(ctx, SettingOptimizeQueue, raw); err != nil {
+		return QueueSettings{}, err
+	}
+	o.queue.SetSchedule(sched)
+	return out, nil
 }
 
 // EnqueueRequest vybírá soubory do fronty: konkrétní ID, nebo All = všechny
@@ -173,6 +248,8 @@ func (o *Optimization) JobAction(ctx context.Context, id uuid.UUID, action strin
 		return o.queue.Cancel(ctx, id)
 	case "retry":
 		return o.queue.Retry(ctx, id)
+	case "force":
+		return o.queue.Force(ctx, id)
 	case "restore":
 		return o.queue.Restore(ctx, id)
 	case "delete_original":

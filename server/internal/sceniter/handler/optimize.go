@@ -22,6 +22,7 @@ const (
 	AuditOptimizeProfile = "sceniter.optimize_profile"
 	AuditOptimizeEnqueue = "sceniter.optimize_enqueue"
 	AuditOptimizeJob     = "sceniter.optimize_job"
+	AuditOptimizeQueue   = "sceniter.optimize_queue"
 	auditTargetJob       = "sceniter_optimize_job"
 )
 
@@ -197,6 +198,26 @@ func (h *Handler) OptimizationJobAction(w http.ResponseWriter, r *http.Request) 
 		TargetType: auditTargetJob, TargetID: id.String(), Details: map[string]string{"action": action}})
 	slog.Info("sceniter: úloha převodu", "job", id, "akce", action)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// PUT /sceniter/admin/optimization/settings  (admin)
+//
+// {enabled, window_start: "HH:MM", window_end: "HH:MM"} – zapnutí fronty
+// převodů a časové okno. Platí hned, bez restartu.
+func (h *Handler) SaveOptimizationSettings(w http.ResponseWriter, r *http.Request) {
+	var req service.QueueSettings
+	if err := readJSON(r, &req); err != nil {
+		writeError(w, http.StatusBadRequest, "request.invalid_body", "neplatný formát požadavku")
+		return
+	}
+	out, err := h.Optimize.SaveQueueSettings(r.Context(), req)
+	if writeOptimizeError(w, err) {
+		return
+	}
+	h.Audit.Record(r.Context(), userID(r), coreservice.AuditEvent{Action: AuditOptimizeQueue,
+		TargetType: auditTargetJob, TargetID: "queue", Details: out})
+	slog.Info("sceniter: nastavení fronty převodů", "zapnuta", out.Enabled, "od", out.WindowStart, "do", out.WindowEnd)
+	writeJSON(w, http.StatusOK, out)
 }
 
 // GET /sceniter/admin/optimization/originals  (admin)

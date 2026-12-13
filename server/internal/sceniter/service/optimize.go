@@ -25,6 +25,8 @@ type Optimization struct {
 	// queue a files jsou nil, když videoknihovna není nastavená (jen analýza).
 	queue *optimize.Runner
 	files optimize.Files
+	// settings je úložiště rozvrhu fronty (nil = jen analýza).
+	settings SettingsStore
 }
 
 func NewOptimization(store *storage.Store) *Optimization { return &Optimization{store: store} }
